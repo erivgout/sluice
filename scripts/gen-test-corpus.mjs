@@ -22,7 +22,7 @@
  *   pnpm corpus -- --duration 10   # shorter sources, faster CI
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -77,8 +77,21 @@ const TARGETS = [
   {
     name: 'progressive',
     covers: 'plain MP4 over HTTP; the no-manifest path and Range-request resume',
-    expect: ['clip.mp4'],
-    args: () => args(VIDEO_IN, AUDIO_IN, H264, AAC, ['-movflags', '+faststart'], ['clip.mp4']),
+    // Detection only treats a video/* response as progressive above 512 KB
+    // (PROGRESSIVE_MIN_BYTES). testsrc compresses so well that a default-quality
+    // clip lands under that at short --duration values, so the bitrate is pinned
+    // high enough that this fixture always exercises the rule it exists for.
+    expect: [{ file: 'clip.mp4', minBytes: 512 * 1024 }],
+    args: () =>
+      args(
+        VIDEO_IN,
+        AUDIO_IN,
+        H264,
+        ['-b:v', '1500k', '-minrate', '1500k', '-maxrate', '1500k', '-bufsize', '3000k'],
+        AAC,
+        ['-movflags', '+faststart'],
+        ['clip.mp4'],
+      ),
   },
   {
     name: 'hls-single',
@@ -230,11 +243,23 @@ for (const target of TARGETS) {
   // A manifest whose segments went somewhere else is worse than no corpus at
   // all: the failure would surface much later as a confusing parser test.
   const produced = new Set(readdirSync(dir));
-  const missing = target.expect.filter((file) => !produced.has(file));
-  if (missing.length > 0) {
+  const problems = [];
+  for (const entry of target.expect) {
+    const { file, minBytes } = typeof entry === 'string' ? { file: entry, minBytes: 0 } : entry;
+    if (!produced.has(file)) {
+      problems.push(`missing ${file}`);
+      continue;
+    }
+    const size = statSync(join(dir, file)).size;
+    if (minBytes && size < minBytes) {
+      problems.push(`${file} is ${size} bytes, needs at least ${minBytes}`);
+    }
+  }
+  if (problems.length > 0) {
     console.error(
-      `\n${target.name}: ffmpeg reported success but did not write ${missing.join(', ')} ` +
-        `into ${dir}.\nGot: ${[...produced].join(', ') || '(nothing)'}`,
+      `\n${target.name}: ffmpeg reported success but the output is wrong:\n` +
+        problems.map((problem) => `  - ${problem}`).join('\n') +
+        `\nin ${dir}\nGot: ${[...produced].join(', ') || '(nothing)'}`,
     );
     process.exit(1);
   }

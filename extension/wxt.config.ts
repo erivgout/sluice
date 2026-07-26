@@ -17,8 +17,16 @@ export default defineConfig({
     name: 'sluice',
     description:
       'Detect, enumerate and download HLS, DASH and progressive media from the pages you visit.',
-    // Permissions are added milestone by milestone; M0 ships the minimum.
-    permissions: ['storage'],
+    // Permissions are added milestone by milestone.
+    //   storage    — the per-tab registry lives in storage.session (M1)
+    //   webRequest — observational only; MV3 removed webRequestBlocking, which
+    //                we neither have nor need (M1)
+    //   tabs       — tab lifecycle, and the popup resolving its own tab (M1)
+    permissions: ['storage', 'webRequest', 'tabs'],
+    // Detection has to see every request to find media, so this is genuinely
+    // <all_urls>. There is no telemetry and nothing leaves the machine — see
+    // PLAN §1.2 and the data_collection_permissions declaration below.
+    host_permissions: ['<all_urls>'],
     ...(browser === 'firefox'
       ? {
           browser_specific_settings: {

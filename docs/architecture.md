@@ -97,13 +97,52 @@ Generic protocol handling only. A site that does not work is a documented
 limitation, not a patch target. No commercial service is named anywhere in this
 repository, including in tests and fixtures.
 
-### Request context is a first-class input _(M1)_
+### Request context is a first-class input
 
 Many CDNs 403 a segment request that lacks the original `Referer`, `Origin`, or a
 bearer/token header. Capturing that context at detection time — and replaying it
 on every segment fetch — is the difference between "detection works, download
 fails" and a working tool. It is captured into `RequestContext`, stored with the
 registry entry, and threaded through the engine.
+
+Cookies are deliberately **not** captured. The browser attaches them to segment
+fetches itself, so copying them into extension storage would be redundant and
+would create a place for credentials to sit that does not need to exist.
+
+### Detection state is not a `MediaItem` _(M1)_
+
+The registry holds `DetectedMedia`, not the `MediaItem` of PLAN §5.1. A
+`MediaItem` carries `variants` and a `ProtectionStatus`, and neither is knowable
+before the manifest has been fetched and parsed. Filling in
+`protection: { protected: false }` at detection time would assert something we
+have not checked, on the one question where guessing is unacceptable. M2 upgrades
+a `DetectedMedia` into a `MediaItem` once it has actually parsed the manifest.
+
+### Suppressing segments without parsing anything _(M1)_
+
+A playing stream issues thousands of segment requests. If each became a registry
+entry the popup would be useless, so detection filters them two ways:
+
+1. **Unambiguous extensions** — `.ts`, `.m4s`, `.cmfv`, `.cmfa`, `.cmft` are only
+   ever segments. `.mp4`, `.m4a` and `.aac` are excluded from this list because
+   they are genuinely ambiguous.
+2. **Siblings of a known manifest** — a progressive candidate whose directory is
+   at or below a manifest already registered for that tab is an fMP4 segment, not
+   a standalone file. This only applies to progressive candidates: master and
+   media playlists legitimately share a directory, and the filter must not
+   swallow the media playlist.
+
+The second rule is a heuristic and can in principle hide a real progressive file
+that happens to sit beside a manifest. That trade is deliberate — a missing entry
+is a documented limitation; hundreds of bogus segment entries are a broken tool.
+
+### The decision logic is separable from the browser
+
+`lib/detect.ts`, `lib/registry.ts` and `lib/pipeline.ts` contain no `browser.*`
+calls and no clock — time is injected. The background entrypoint is the thin
+layer that binds browser events to them. This is what lets the M1 acceptance
+criteria be proven by replaying a real player's request sequence against a local
+corpus server, rather than by clicking around a browser and trusting the result.
 
 ## Package boundaries
 

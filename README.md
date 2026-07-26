@@ -7,9 +7,11 @@ remuxing via ffmpeg, because the browser sandbox can't.
 
 Chrome and Firefox, Manifest V3.
 
-> **Status: milestone 0 of 6.** The scaffold builds and CI is green. Detection,
-> parsing, downloading and muxing land in milestones 1–5. See [PLAN.md](PLAN.md)
-> for the full roadmap and [DECISIONS.md](DECISIONS.md) for deviations from it.
+> **Status: milestone 1 of 6.** Detection works: the extension observes network
+> traffic, keeps a per-tab registry of what it finds, and lists it in the popup.
+> Manifest parsing, downloading and muxing land in milestones 2–5. See
+> [PLAN.md](PLAN.md) for the roadmap and [DECISIONS.md](DECISIONS.md) for
+> deviations from it.
 
 ## What it does
 
@@ -102,6 +104,19 @@ This writes `test-corpus/` (gitignored; the generation script is the committed
 source of truth). Each target exists to exercise a specific parser edge case —
 byte ranges, `EXT-X-MAP` init segments, alternate audio groups, `SegmentTimeline`
 — and says so in `scripts/gen-test-corpus.mjs`.
+
+Integration tests serve the corpus over real HTTP with
+`scripts/corpus-server.mjs`, so detection is exercised against real
+`Content-Type` and `Content-Length` headers rather than ones a test author
+imagined. Those tests **skip themselves when the corpus is absent**, so run
+`pnpm corpus` before trusting a green local run; CI generates it and then asserts
+it exists.
+
+You can also browse the corpus by hand:
+
+```bash
+node scripts/corpus-server.mjs
+```
 
 ### Icons
 

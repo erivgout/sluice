@@ -32,6 +32,23 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # Integration tests run against this, not against third-party sites.
+      # Short sources keep CI quick; the fixtures still cover every edge case.
+      - name: Generate test corpus
+        run: pnpm corpus -- --duration 8
+
+      # The corpus-backed tests skip themselves when the corpus is absent, which
+      # would let CI pass with no integration coverage at all. Fail loudly if the
+      # generation step above silently produced nothing.
+      - name: Assert the corpus exists
+        run: |
+          test -f test-corpus/hls-multi/master.m3u8
+          test -f test-corpus/dash/manifest.mpd
+          test -f test-corpus/progressive/clip.mp4
+
       - name: Test
         run: pnpm test
 
