@@ -1,4 +1,4 @@
-// Copyright (C) 2026 the openvdh authors.
+// Copyright (C) 2026 the sluice authors.
 // SPDX-License-Identifier: GPL-3.0-or-later
 package main
 

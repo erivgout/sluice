@@ -3,7 +3,7 @@
 > Status: specified in milestone 0, implemented in milestone 4. Treat this
 > document as the contract; `native-host/protocol` must match it exactly.
 
-The extension and `openvdh-host` talk over the host process's stdin/stdout using
+The extension and `sluice-host` talk over the host process's stdin/stdout using
 Chrome's native messaging framing.
 
 ## Framing
@@ -54,8 +54,8 @@ between the full pipeline and the degraded no-host mode.
   "type": "mux",
   "jobId": "9f2c…",
   "inputs": [
-    { "path": "/tmp/openvdh/9f2c/video.ts", "kind": "video" },
-    { "path": "/tmp/openvdh/9f2c/audio.m4a", "kind": "audio" }
+    { "path": "/tmp/sluice/9f2c/video.ts", "kind": "video" },
+    { "path": "/tmp/sluice/9f2c/audio.m4a", "kind": "audio" }
   ],
   "container": "mp4",
   "transcode": null,
@@ -160,15 +160,15 @@ These are not optional; they are the reason the host is small.
 The browser only launches the host if a JSON manifest is installed at an
 OS-specific location:
 
-| OS              | Path                                                                                                           |
-| --------------- | -------------------------------------------------------------------------------------------------------------- |
-| Linux (Chrome)  | `~/.config/google-chrome/NativeMessagingHosts/dev.openvdh.host.json`                                           |
-| Linux (Firefox) | `~/.mozilla/native-messaging-hosts/dev.openvdh.host.json`                                                      |
-| macOS (Chrome)  | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.openvdh.host.json`                       |
-| macOS (Firefox) | `~/Library/Application Support/Mozilla/NativeMessagingHosts/dev.openvdh.host.json`                             |
-| Windows         | Registry value `HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.openvdh.host` pointing at a manifest file |
+| OS              | Path                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------- |
+| Linux (Chrome)  | `~/.config/google-chrome/NativeMessagingHosts/dev.sluice.host.json`                                           |
+| Linux (Firefox) | `~/.mozilla/native-messaging-hosts/dev.sluice.host.json`                                                      |
+| macOS (Chrome)  | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.sluice.host.json`                       |
+| macOS (Firefox) | `~/Library/Application Support/Mozilla/NativeMessagingHosts/dev.sluice.host.json`                             |
+| Windows         | Registry value `HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.sluice.host` pointing at a manifest file |
 
-`openvdh-host install` writes these; `openvdh-host uninstall` removes them. This
+`sluice-host install` writes these; `sluice-host uninstall` removes them. This
 is the single biggest support burden for projects of this kind, so it is a
 first-class command with specific error messages — not a shell snippet in a
 README.

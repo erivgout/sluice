@@ -12,7 +12,7 @@ test-corpus/
 # match anything unsuffixed or .exe rather than just the release name.
 native-host/*.exe
 native-host/native-host
-native-host/openvdh-host
+native-host/sluice-host
 native-host/dist/
 
 # Editor / OS

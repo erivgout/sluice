@@ -1,4 +1,4 @@
-# Project Plan — `openvdh`: An Open-Source Browser Video Downloader
+# Project Plan — `sluice`: An Open-Source Browser Video Downloader
 
 > **Audience:** Claude Code (or another agentic coding tool) executing this plan.
 > **Working style:** Build milestone by milestone. Do not start milestone N+1 until
@@ -115,7 +115,7 @@ chapters/metadata embedding. Note them as `FUTURE.md` items; don't build them.
 ## 4. Repository layout
 
 ```
-openvdh/
+sluice/
 ├── README.md
 ├── PLAN.md                     # this file
 ├── FUTURE.md
@@ -303,8 +303,8 @@ Extension → host:
 { "type": "mux",
   "jobId": "…",
   "inputs": [
-    { "path": "/tmp/openvdh/…/video.ts", "kind": "video" },
-    { "path": "/tmp/openvdh/…/audio.m4a", "kind": "audio" }
+    { "path": "/tmp/sluice/…/video.ts", "kind": "video" },
+    { "path": "/tmp/sluice/…/audio.m4a", "kind": "audio" }
   ],
   "container": "mp4",
   "transcode": null,                       // or { "vcodec": "libx264", "crf": 23 }
@@ -336,7 +336,7 @@ Host implementation notes:
 Registration: the host binary needs a JSON manifest installed at an OS-specific path
 (`~/.config/google-chrome/NativeMessagingHosts/`, `~/Library/Application Support/Mozilla/NativeMessagingHosts/`,
 Windows registry key under `HKCU\Software\Google\Chrome\NativeMessagingHosts\`). Ship
-`openvdh-host install` / `uninstall` subcommands that do this. This is the #1 support burden of
+`sluice-host install` / `uninstall` subcommands that do this. This is the #1 support burden of
 projects like this — make it a first-class command with clear error messages, not a README shell snippet.
 
 ### 5.8 No-native-host fallback
@@ -394,7 +394,7 @@ Cancel cleans up OPFS.
 Go binary, protocol loop, ffmpeg probe + mux, progress reporting, install/uninstall subcommands
 for macOS, Linux, Windows.
 
-**Accept:** `go test ./...` covers framing round-trip and path sanitization. `openvdh-host install`
+**Accept:** `go test ./...` covers framing round-trip and path sanitization. `sluice-host install`
 works on your dev OS; the extension's `probe` returns ffmpeg version. Manual mux of staged segments
 produces a playable MP4.
 

@@ -1,11 +1,11 @@
-// openvdh-host is the native messaging companion for the openvdh browser
+// sluice-host is the native messaging companion for the sluice browser
 // extension. It exists because MPEG-TS -> MP4 remuxing and audio/video track
 // interleaving are not feasible inside the browser sandbox at usable speed.
 //
 // The extension speaks to it over stdio using 4-byte little-endian length
 // prefixed JSON; see docs/protocol.md.
 //
-// Copyright (C) 2026 the openvdh authors.
+// Copyright (C) 2026 the sluice authors.
 // SPDX-License-Identifier: GPL-3.0-or-later
 package main
 
@@ -18,18 +18,18 @@ import (
 // step with the protocol version documented in docs/protocol.md.
 const Version = "0.0.0"
 
-const usage = `openvdh-host %s
+const usage = `sluice-host %s
 
 Usage:
-  openvdh-host serve       Run the native messaging loop on stdio (invoked by the browser).
-  openvdh-host install     Register the native messaging manifest for installed browsers.
-  openvdh-host uninstall   Remove the native messaging manifest.
-  openvdh-host version     Print the host version.
+  sluice-host serve       Run the native messaging loop on stdio (invoked by the browser).
+  sluice-host install     Register the native messaging manifest for installed browsers.
+  sluice-host uninstall   Remove the native messaging manifest.
+  sluice-host version     Print the host version.
 `
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "openvdh-host:", err)
+		fmt.Fprintln(os.Stderr, "sluice-host:", err)
 		os.Exit(1)
 	}
 }
@@ -54,6 +54,6 @@ func run(args []string) error {
 		fmt.Printf(usage, Version)
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (try `openvdh-host help`)", command)
+		return fmt.Errorf("unknown command %q (try `sluice-host help`)", command)
 	}
 }

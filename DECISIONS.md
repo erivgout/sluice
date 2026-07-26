@@ -5,10 +5,7 @@ each. Newest last.
 
 ## M0 — Scaffold
 
-- **Repository root is `Sluice/`, not `openvdh/`.** The working directory was
-  already named; package, binary and manifest names all stay `openvdh` as
-  specified, so only the containing folder differs.
-- **Go module path is `github.com/openvdh/openvdh/native-host`.** Placeholder —
+- **Go module path is `github.com/sluice/sluice/native-host`.** Placeholder —
   update it when the repository actually exists somewhere.
 - **TypeScript 7** (the native compiler) rather than 5.9. It is the current
   stable release and typechecks the workspace cleanly; drop to `^5.9.3` if a
@@ -37,3 +34,13 @@ each. Newest last.
 - **Work done directly rather than delegated.** `PLAN.md` §8 suggests handing
   scaffolding to a cheaper model. At this size the delegation overhead exceeded
   the work; the load-bearing milestones (M2, M3, M4) are where §8 starts paying.
+
+## Rename — `openvdh` → `sluice`
+
+- **The project is now `sluice`.** One mechanical substitution: npm package
+  names (`@sluice/manifests`, `@sluice/engine`, `sluice-extension`), the Go
+  module path, the host binary (`sluice-host`), the native messaging host id
+  (`dev.sluice.host`), and the Firefox extension id (`sluice@sluice.invalid`).
+- **`PLAN.md` was updated in place for the rename** and is otherwise unchanged
+  from the original brief. Leaving it saying `openvdh` would have made every
+  command in §5.7 stale.

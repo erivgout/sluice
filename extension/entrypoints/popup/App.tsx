@@ -12,7 +12,7 @@ export function App() {
     <div class="flex min-h-[220px] flex-col">
       <header class="flex items-center gap-2 border-b border-white/10 px-4 py-3">
         <span class="size-2 rounded-full bg-accent" aria-hidden="true" />
-        <h1 class="text-sm font-semibold tracking-tight">openvdh</h1>
+        <h1 class="text-sm font-semibold tracking-tight">sluice</h1>
         <span class="ml-auto text-[11px] text-ink-dim tabular-nums">v{version}</span>
       </header>
 

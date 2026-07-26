@@ -1,5 +1,5 @@
 {
-  "name": "@openvdh/engine",
+  "name": "@sluice/engine",
   "version": "0.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openvdh/manifests": "workspace:*"
+    "@sluice/manifests": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

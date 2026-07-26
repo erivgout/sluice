@@ -1,4 +1,4 @@
-# openvdh
+# sluice
 
 A browser extension that detects media on the pages you visit, lists the quality
 variants that are actually available, downloads the underlying segments, and
@@ -111,7 +111,7 @@ clone builds without running it.
 
 ## Installing the native host
 
-Not yet implemented — milestone 4. It will be `openvdh-host install`, with
+Not yet implemented — milestone 4. It will be `sluice-host install`, with
 `uninstall` alongside it, covering Chrome and Firefox on Linux, macOS and
 Windows. The protocol it speaks is specified in
 [docs/protocol.md](docs/protocol.md).

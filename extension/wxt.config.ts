@@ -14,7 +14,7 @@ export default defineConfig({
     plugins: [preact(), tailwindcss()],
   }),
   manifest: ({ browser }) => ({
-    name: 'openvdh',
+    name: 'sluice',
     description:
       'Detect, enumerate and download HLS, DASH and progressive media from the pages you visit.',
     // Permissions are added milestone by milestone; M0 ships the minimum.
@@ -24,7 +24,7 @@ export default defineConfig({
           browser_specific_settings: {
             gecko: {
               // Firefox requires a stable id for MV3 signing.
-              id: 'openvdh@openvdh.invalid',
+              id: 'sluice@sluice.invalid',
               strict_min_version: '128.0',
               // The project collects nothing — see PLAN §1.2. Declaring "none"
               // is both accurate and required by AMO for new extensions.

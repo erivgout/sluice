@@ -23,10 +23,10 @@ importers:
 
   extension:
     dependencies:
-      '@openvdh/engine':
+      '@sluice/engine':
         specifier: workspace:*
         version: link:../packages/engine
-      '@openvdh/manifests':
+      '@sluice/manifests':
         specifier: workspace:*
         version: link:../packages/manifests
       preact:
@@ -51,7 +51,7 @@ importers:
 
   packages/engine:
     dependencies:
-      '@openvdh/manifests':
+      '@sluice/manifests':
         specifier: workspace:*
         version: link:../manifests
     devDependencies:

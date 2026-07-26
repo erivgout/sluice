@@ -5,5 +5,5 @@
  * M1 adds the webRequest listeners and the per-tab media registry — see PLAN §5.2.
  */
 export default defineBackground(() => {
-  console.info('[openvdh] background worker started');
+  console.info('[sluice] background worker started');
 });

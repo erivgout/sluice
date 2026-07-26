@@ -36,7 +36,7 @@ jobs:
         run: pnpm test
 
       - name: Build Chrome + Firefox
-        run: pnpm --filter openvdh-extension build
+        run: pnpm --filter sluice-extension build
 
       # Proof that both targets are loadable, not just that the build exited 0.
       - name: Assert both targets produced a manifest
