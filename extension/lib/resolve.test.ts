@@ -130,12 +130,10 @@ describe.skipIf(!HAS_CORPUS)('resolveMedia against the corpus', () => {
       // server, and one failing URL is far easier to read in isolation.
       // Segment URLs come out of $RepresentationID$/$Number$ substitution, so a
       // template bug shows up here as a 404 rather than as a parse failure.
-      /* eslint-disable no-await-in-loop */
       expect((await fetch(segments[0]!.url, { method: 'HEAD' })).status, segments[0]!.url).toBe(
         200,
       );
       expect((await fetch(variant.initSegment!.url, { method: 'HEAD' })).status).toBe(200);
-      /* eslint-enable no-await-in-loop */
     }
   });
 

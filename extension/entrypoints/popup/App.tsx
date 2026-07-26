@@ -1,5 +1,5 @@
 /**
- * M2 popup: detected media, expanding to real parsed variants.
+ * M3 popup: detected media with real variants, plus a downloads queue.
  *
  * Manifests are fetched lazily — clicking a row is what triggers the parse, so
  * merely opening the popup does not fire a request per detected item.
@@ -7,13 +7,16 @@
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { filenameOf, formatBytes } from '@/lib/detect';
+import type { JobRecord } from '@/lib/jobs';
 import type { Request, Response } from '@/lib/messages';
 import { describeVariant, sortVariants } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
 import type { DetectedMedia } from '@/lib/types';
 import type { Variant } from '@sluice/manifests';
 
-type State =
+type Tab = 'media' | 'downloads';
+
+type MediaState =
   | { status: 'loading' }
   | { status: 'ready'; items: DetectedMedia[] }
   | { status: 'error'; message: string };
@@ -24,40 +27,46 @@ const KIND_LABEL: Record<DetectedMedia['kind'], string> = {
   progressive: 'FILE',
 };
 
+/** How often to re-poll while a download is in flight. */
+const POLL_MS = 700;
+
 async function send(request: Request): Promise<Response | undefined> {
   return (await browser.runtime.sendMessage(request)) as Response | undefined;
 }
 
 export function App() {
   const { version } = browser.runtime.getManifest();
+  const [tab, setTab] = useState<Tab>('media');
   const [tabId, setTabId] = useState<number | null>(null);
-  const [state, setState] = useState<State>({ status: 'loading' });
+  const [media, setMedia] = useState<MediaState>({ status: 'loading' });
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
 
   useEffect(() => {
     let cancelled = false;
 
     void (async () => {
       try {
-        const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-        if (typeof tab?.id !== 'number') throw new Error('No active tab.');
+        const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+        if (typeof activeTab?.id !== 'number') throw new Error('No active tab.');
 
-        const response = await send({ type: 'list-media', tabId: tab.id });
+        const response = await send({ type: 'list-media', tabId: activeTab.id });
         if (cancelled) return;
 
         if (response?.type === 'media-list') {
-          setTabId(tab.id);
-          setState({ status: 'ready', items: response.items });
-          return;
+          setTabId(activeTab.id);
+          setMedia({ status: 'ready', items: response.items });
+        } else {
+          throw new Error(
+            response?.type === 'error' ? response.message : 'The background worker did not reply.',
+          );
         }
-        throw new Error(
-          response?.type === 'error' ? response.message : 'The background worker did not reply.',
-        );
       } catch (error) {
-        if (cancelled) return;
-        setState({
-          status: 'error',
-          message: error instanceof Error ? error.message : String(error),
-        });
+        if (!cancelled) {
+          setMedia({
+            status: 'error',
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     })();
 
@@ -66,49 +75,72 @@ export function App() {
     };
   }, []);
 
+  const refreshJobs = useCallback(async () => {
+    const response = await send({ type: 'list-jobs' });
+    if (response?.type === 'job-list') setJobs(response.jobs);
+  }, []);
+
+  // Poll only while something is actually moving, or while the queue is on
+  // screen. The popup is short-lived, so this costs nothing once jobs settle.
+  const active = jobs.some((job) => job.state === 'running' || job.state === 'queued');
+  useEffect(() => {
+    void refreshJobs();
+    if (!active && tab !== 'downloads') return;
+
+    const timer = setInterval(() => void refreshJobs(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [refreshJobs, tab, active]);
+
+  const activeCount = jobs.filter(
+    (job) => job.state === 'running' || job.state === 'queued',
+  ).length;
+
   return (
-    <div class="flex max-h-[580px] min-h-[240px] flex-col">
+    <div class="flex max-h-[580px] min-h-[260px] flex-col">
       <header class="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3">
         <span class="size-2 rounded-full bg-accent" aria-hidden="true" />
         <h1 class="text-sm font-semibold tracking-tight">sluice</h1>
-        {state.status === 'ready' && state.items.length > 0 && (
-          <span class="rounded bg-white/10 px-1.5 py-0.5 text-[11px] tabular-nums text-ink-dim">
-            {state.items.length}
-          </span>
-        )}
+        <nav class="ml-3 flex gap-1" aria-label="Views">
+          <TabButton active={tab === 'media'} onClick={() => setTab('media')}>
+            Media
+            {media.status === 'ready' && media.items.length > 0 && ` (${media.items.length})`}
+          </TabButton>
+          <TabButton active={tab === 'downloads'} onClick={() => setTab('downloads')}>
+            Downloads{activeCount > 0 && ` (${activeCount})`}
+          </TabButton>
+        </nav>
         <span class="ml-auto text-[11px] tabular-nums text-ink-dim">v{version}</span>
       </header>
 
-      {state.status === 'loading' && <Centered>Scanning this page…</Centered>}
-
-      {state.status === 'error' && (
-        <Centered>
-          <p class="text-ink-dim">Couldn't reach the detector.</p>
-          <p class="mt-1 text-[11px] text-ink-dim/70">{state.message}</p>
-        </Centered>
+      {tab === 'media' ? (
+        <MediaView state={media} tabId={tabId} onStarted={refreshJobs} onSwitch={setTab} />
+      ) : (
+        <DownloadsView jobs={jobs} onChanged={refreshJobs} />
       )}
-
-      {state.status === 'ready' && state.items.length === 0 && (
-        <Centered>
-          <p class="text-ink-dim">No media detected on this page.</p>
-          <p class="mt-1 text-[11px] text-ink-dim/70">
-            Detection watches network traffic — try starting playback.
-          </p>
-        </Centered>
-      )}
-
-      {state.status === 'ready' && state.items.length > 0 && tabId !== null && (
-        <ul class="min-h-0 flex-1 divide-y divide-white/5 overflow-y-auto">
-          {state.items.map((item) => (
-            <MediaRow key={item.id} item={item} tabId={tabId} />
-          ))}
-        </ul>
-      )}
-
-      <footer class="shrink-0 border-t border-white/10 px-4 py-2 text-[11px] text-ink-dim/70">
-        Downloading lands in milestone 3.
-      </footer>
     </div>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ComponentChildren;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      class={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+        active ? 'bg-white/10 text-ink' : 'text-ink-dim hover:bg-white/5'
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -120,20 +152,83 @@ function Centered({ children }: { children: ComponentChildren }) {
   );
 }
 
+// --- Media -----------------------------------------------------------------
+
+function MediaView({
+  state,
+  tabId,
+  onStarted,
+  onSwitch,
+}: {
+  state: MediaState;
+  tabId: number | null;
+  onStarted: () => Promise<void>;
+  onSwitch: (tab: Tab) => void;
+}) {
+  if (state.status === 'loading') return <Centered>Scanning this page…</Centered>;
+
+  if (state.status === 'error') {
+    return (
+      <Centered>
+        <p class="text-ink-dim">Couldn't reach the detector.</p>
+        <p class="mt-1 text-[11px] text-ink-dim/70">{state.message}</p>
+      </Centered>
+    );
+  }
+
+  if (state.items.length === 0) {
+    return (
+      <Centered>
+        <p class="text-ink-dim">No media detected on this page.</p>
+        <p class="mt-1 text-[11px] text-ink-dim/70">
+          Detection watches network traffic — try starting playback.
+        </p>
+      </Centered>
+    );
+  }
+
+  return (
+    <ul class="min-h-0 flex-1 divide-y divide-white/5 overflow-y-auto">
+      {state.items.map((item) => (
+        <MediaRow
+          key={item.id}
+          item={item}
+          tabId={tabId}
+          onStarted={onStarted}
+          onSwitch={onSwitch}
+        />
+      ))}
+    </ul>
+  );
+}
+
 type RowState =
   | { status: 'collapsed' }
   | { status: 'loading' }
   | { status: 'resolved'; item: ResolvedItem }
   | { status: 'error'; message: string };
 
-function MediaRow({ item, tabId }: { item: DetectedMedia; tabId: number }) {
+function MediaRow({
+  item,
+  tabId,
+  onStarted,
+  onSwitch,
+}: {
+  item: DetectedMedia;
+  tabId: number | null;
+  onStarted: () => Promise<void>;
+  onSwitch: (tab: Tab) => void;
+}) {
   const [row, setRow] = useState<RowState>({ status: 'collapsed' });
+  const [starting, setStarting] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
 
   const toggle = useCallback(() => {
     if (row.status !== 'collapsed') {
       setRow({ status: 'collapsed' });
       return;
     }
+    if (tabId === null) return;
 
     setRow({ status: 'loading' });
     void (async () => {
@@ -147,6 +242,30 @@ function MediaRow({ item, tabId }: { item: DetectedMedia; tabId: number }) {
       }
     })();
   }, [row.status, tabId, item.id]);
+
+  const download = useCallback(
+    async (variant: Variant) => {
+      if (tabId === null) return;
+      setStarting(variant.id);
+      setStartError(null);
+
+      const response = await send({
+        type: 'start-download',
+        tabId,
+        id: item.id,
+        variantId: variant.id,
+      });
+      setStarting(null);
+
+      if (response?.type === 'job-started') {
+        await onStarted();
+        onSwitch('downloads');
+      } else {
+        setStartError(response?.type === 'error' ? response.message : 'Could not start.');
+      }
+    },
+    [tabId, item.id, onStarted, onSwitch],
+  );
 
   const details = [
     item.contentLength !== null ? formatBytes(item.contentLength) : null,
@@ -177,7 +296,7 @@ function MediaRow({ item, tabId }: { item: DetectedMedia; tabId: number }) {
           )}
         </span>
         <span
-          class="mt-0.5 shrink-0 text-ink-dim transition-transform"
+          class="mt-0.5 shrink-0 text-ink-dim"
           style={row.status === 'resolved' ? 'transform: rotate(90deg)' : ''}
           aria-hidden="true"
         >
@@ -188,15 +307,25 @@ function MediaRow({ item, tabId }: { item: DetectedMedia; tabId: number }) {
       {row.status === 'loading' && (
         <p class="px-4 pb-3 text-[11px] text-ink-dim">Fetching the manifest…</p>
       )}
-
       {row.status === 'error' && <p class="px-4 pb-3 text-[11px] text-red-300">{row.message}</p>}
-
-      {row.status === 'resolved' && <VariantList item={row.item} />}
+      {row.status === 'resolved' && (
+        <VariantList item={row.item} starting={starting} error={startError} onDownload={download} />
+      )}
     </li>
   );
 }
 
-function VariantList({ item }: { item: ResolvedItem }) {
+function VariantList({
+  item,
+  starting,
+  error,
+  onDownload,
+}: {
+  item: ResolvedItem;
+  starting: string | null;
+  error: string | null;
+  onDownload: (variant: Variant) => void;
+}) {
   if (item.protection.protected) {
     return (
       <div class="mx-4 mb-3 rounded border border-amber-400/20 bg-amber-400/10 px-3 py-2">
@@ -215,13 +344,20 @@ function VariantList({ item }: { item: ResolvedItem }) {
           {warning}
         </p>
       ))}
+      {error && <p class="mx-4 mb-2 text-[11px] text-red-300">{error}</p>}
 
       {variants.length === 0 ? (
         <p class="px-4 pb-2 text-[11px] text-ink-dim">No downloadable tracks in this manifest.</p>
       ) : (
         <ul class="mx-4 mb-1 overflow-hidden rounded border border-white/10">
           {variants.map((variant) => (
-            <VariantRow key={variant.id} variant={variant} />
+            <VariantRow
+              key={variant.id}
+              variant={variant}
+              busy={starting === variant.id}
+              disabled={starting !== null || item.unsupported}
+              onDownload={() => onDownload(variant)}
+            />
           ))}
         </ul>
       )}
@@ -229,7 +365,17 @@ function VariantList({ item }: { item: ResolvedItem }) {
   );
 }
 
-function VariantRow({ variant }: { variant: Variant }) {
+function VariantRow({
+  variant,
+  busy,
+  disabled,
+  onDownload,
+}: {
+  variant: Variant;
+  busy: boolean;
+  disabled: boolean;
+  onDownload: () => void;
+}) {
   const facts = [
     variant.bandwidth !== null ? `${Math.round(variant.bandwidth / 1000)} kbps` : null,
     variant.durationSec !== null ? formatDuration(variant.durationSec) : null,
@@ -238,15 +384,130 @@ function VariantRow({ variant }: { variant: Variant }) {
   ].filter((value): value is string => value !== null);
 
   return (
-    <li class="flex items-baseline gap-2 border-b border-white/5 px-3 py-2 last:border-b-0">
-      <span class="w-14 shrink-0 font-medium tabular-nums">{describeVariant(variant)}</span>
+    <li class="flex items-center gap-2 border-b border-white/5 px-3 py-2 last:border-b-0">
+      <span class="w-12 shrink-0 font-medium tabular-nums">{describeVariant(variant)}</span>
       <span class="shrink-0 rounded bg-white/5 px-1 py-0.5 text-[10px] uppercase text-ink-dim">
         {variant.contentType}
       </span>
       <span class="min-w-0 flex-1 truncate text-[11px] text-ink-dim" title={variant.codec ?? ''}>
         {facts.join(' · ')}
       </span>
+      <button
+        type="button"
+        onClick={onDownload}
+        disabled={disabled}
+        class="shrink-0 rounded bg-accent/15 px-2 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-40"
+      >
+        {busy ? 'Starting…' : 'Download'}
+      </button>
     </li>
+  );
+}
+
+// --- Downloads --------------------------------------------------------------
+
+const STATE_LABEL: Record<JobRecord['state'], string> = {
+  queued: 'Queued',
+  running: 'Downloading',
+  paused: 'Paused',
+  completed: 'Segments downloaded',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+function DownloadsView({ jobs, onChanged }: { jobs: JobRecord[]; onChanged: () => Promise<void> }) {
+  if (jobs.length === 0) {
+    return (
+      <Centered>
+        <p class="text-ink-dim">Nothing downloading.</p>
+        <p class="mt-1 text-[11px] text-ink-dim/70">Pick a variant from the Media tab.</p>
+      </Centered>
+    );
+  }
+
+  return (
+    <>
+      <ul class="min-h-0 flex-1 divide-y divide-white/5 overflow-y-auto">
+        {jobs.map((job) => (
+          <JobRow key={job.id} job={job} onChanged={onChanged} />
+        ))}
+      </ul>
+      <footer class="shrink-0 border-t border-white/10 px-4 py-2 text-[11px] text-ink-dim/70">
+        Segments are staged on disk. Muxing into one file lands in milestone 4.
+      </footer>
+    </>
+  );
+}
+
+function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<void> }) {
+  const act = useCallback(
+    async (request: Request) => {
+      await send(request);
+      await onChanged();
+    },
+    [onChanged],
+  );
+
+  const { completed, total, bytes } = job.progress;
+  const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
+  const done = job.state === 'completed';
+  const failed = job.state === 'failed';
+
+  return (
+    <li class="px-4 py-3">
+      <div class="flex items-baseline gap-2">
+        <p class="min-w-0 flex-1 truncate font-medium" title={job.title}>
+          {job.title}
+        </p>
+        <span class="shrink-0 text-[11px] tabular-nums text-ink-dim">
+          {completed}/{total}
+        </span>
+      </div>
+
+      <div
+        class="mt-2 h-1 overflow-hidden rounded-full bg-white/10"
+        role="progressbar"
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${job.title} progress`}
+      >
+        <div
+          class={`h-full rounded-full transition-[width] ${failed ? 'bg-red-400' : 'bg-accent'}`}
+          style={`width: ${percent}%`}
+        />
+      </div>
+
+      <div class="mt-1.5 flex items-center gap-2 text-[11px] text-ink-dim">
+        <span>{STATE_LABEL[job.state]}</span>
+        {bytes > 0 && <span>· {formatBytes(bytes)}</span>}
+        <span class="ml-auto flex gap-1">
+          {(job.state === 'running' || job.state === 'queued') && (
+            <Action onClick={() => act({ type: 'cancel-job', jobId: job.id })}>Cancel</Action>
+          )}
+          {(job.state === 'paused' || failed) && (
+            <Action onClick={() => act({ type: 'resume-job', jobId: job.id })}>Resume</Action>
+          )}
+          {(done || failed || job.state === 'cancelled') && (
+            <Action onClick={() => act({ type: 'remove-job', jobId: job.id })}>Remove</Action>
+          )}
+        </span>
+      </div>
+
+      {job.error && <p class="mt-1 text-[11px] text-red-300">{job.error.message}</p>}
+    </li>
+  );
+}
+
+function Action({ onClick, children }: { onClick: () => void; children: ComponentChildren }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      class="rounded px-1.5 py-0.5 text-[11px] text-ink-dim transition-colors hover:bg-white/10 hover:text-ink"
+    >
+      {children}
+    </button>
   );
 }
 

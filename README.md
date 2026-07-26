@@ -7,11 +7,13 @@ remuxing via ffmpeg, because the browser sandbox can't.
 
 Chrome and Firefox, Manifest V3.
 
-> **Status: milestone 2 of 6.** Detection and manifest parsing work: the
-> extension observes network traffic, parses the HLS or DASH manifest it finds,
-> and lists the real quality variants. Protected content is refused at parse
-> time. Downloading and muxing land in milestones 3–5. See [PLAN.md](PLAN.md)
-> for the roadmap and [DECISIONS.md](DECISIONS.md) for deviations from it.
+> **Status: milestone 3 of 6.** Detect, parse and download all work: the
+> extension observes network traffic, parses the manifest, lists real variants,
+> and downloads the segments to disk with retry, resume and cancel. Protected
+> content is refused at parse time. What is missing is the last step — the
+> segments are staged on disk but not yet muxed into one playable file, which is
+> milestones 4 and 5. See [PLAN.md](PLAN.md) for the roadmap and
+> [DECISIONS.md](DECISIONS.md) for deviations from it.
 
 ## What it does
 

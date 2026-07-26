@@ -14,10 +14,13 @@ import { detect, normalizeUrl, stableId } from '@/lib/detect';
 import type { HeaderPair } from '@/lib/detect';
 import { ingest } from '@/lib/pipeline';
 import { MediaRegistry } from '@/lib/registry';
-import { ResolveError, resolveMedia } from '@/lib/resolve';
+import { ResolveError, resolveMedia, resolveVariant } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
+import { JobManager, jobFor } from '@/lib/jobs';
 import type { Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
+import { MemorySegmentStore, OpfsSegmentStore } from '@sluice/engine';
+import type { SegmentStore } from '@sluice/engine';
 import type { RequestContext } from '@sluice/manifests';
 
 const SNAPSHOT_KEY = 'registry-snapshot';
@@ -40,6 +43,20 @@ export default defineBackground(() => {
    * with the tab, so it cannot outlive the page it describes.
    */
   const resolvedCache = new Map<string, ResolvedItem>();
+
+  /**
+   * OPFS where available. The memory fallback keeps the extension functional in
+   * a context without OPFS rather than failing at download time, and says so —
+   * it simply cannot hold a large download.
+   */
+  const segmentStore: SegmentStore = OpfsSegmentStore.isAvailable()
+    ? new OpfsSegmentStore()
+    : new MemorySegmentStore();
+  if (!OpfsSegmentStore.isAvailable()) {
+    console.warn('[sluice] OPFS is unavailable; segments will be staged in memory');
+  }
+
+  const jobs = new JobManager(segmentStore);
 
   /**
    * The worker can be evicted at any time, so the registry is mirrored into
@@ -101,6 +118,16 @@ export default defineBackground(() => {
   }
 
   browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+
+  /**
+   * Downloads outlive the worker, so anything left mid-flight when it was
+   * evicted is picked back up here. `restore` re-reads real progress from the
+   * segment store, so a resume costs only the segments that were in flight.
+   */
+  const jobsReady = jobs.restore().then(async () => {
+    const resumed = await jobs.resumeInterrupted();
+    if (resumed.length > 0) console.info(`[sluice] resumed ${resumed.length} interrupted job(s)`);
+  });
 
   // --- Detection -----------------------------------------------------------
 
@@ -211,6 +238,60 @@ export default defineBackground(() => {
                     : `Could not read the manifest: ${String(error)}`,
               };
             }
+          });
+
+        case 'start-download':
+          return Promise.all([restored, jobsReady]).then(async (): Promise<Response> => {
+            const item = resolvedCache.get(message.id);
+            if (!item) return { type: 'error', message: 'Open the item before downloading it.' };
+            if (item.protection.protected) {
+              return { type: 'error', message: 'Protected content cannot be downloaded.' };
+            }
+
+            const chosen = item.variants.find((variant) => variant.id === message.variantId);
+            if (!chosen) return { type: 'error', message: 'That variant is no longer available.' };
+
+            try {
+              // An HLS master variant is 'lazy' until now; this is the second
+              // fetch of the two-stage flow in PLAN §5.3.
+              const resolved = await resolveVariant(item, chosen, fetchManifest);
+              const withSegments: ResolvedItem = {
+                ...item,
+                variants: item.variants.map((variant) =>
+                  variant.id === resolved.id ? resolved : variant,
+                ),
+              };
+              resolvedCache.set(message.id, withSegments);
+
+              const job = await jobs.start(jobFor(withSegments, resolved, Date.now()));
+              return { type: 'job-started', job };
+            } catch (error) {
+              return {
+                type: 'error',
+                message: error instanceof Error ? error.message : String(error),
+              };
+            }
+          });
+
+        case 'list-jobs':
+          return jobsReady.then(() => ({ type: 'job-list' as const, jobs: jobs.list() }));
+
+        case 'cancel-job':
+          return jobsReady.then(async (): Promise<Response> => {
+            await jobs.cancel(message.jobId);
+            return { type: 'job-list', jobs: jobs.list() };
+          });
+
+        case 'resume-job':
+          return jobsReady.then(async (): Promise<Response> => {
+            await jobs.resume(message.jobId);
+            return { type: 'job-list', jobs: jobs.list() };
+          });
+
+        case 'remove-job':
+          return jobsReady.then(async (): Promise<Response> => {
+            await jobs.remove(message.jobId);
+            return { type: 'job-list', jobs: jobs.list() };
           });
 
         case 'dom-media': {

@@ -58,7 +58,6 @@ describe.skipIf(!HAS_CORPUS)('detection pipeline over real HTTP', () => {
       // Sequential on purpose: the point is to replay a player's request order,
       // because the sibling-of-known-manifest filter depends on the manifest
       // having been registered before its segments are seen.
-      // eslint-disable-next-line no-await-in-loop
       const observed = await observe(path, pageUrl);
       const item = ingest(observed, registry, { tabId: TAB, now: 0 });
       if (item) added.push(item.url);
@@ -121,7 +120,6 @@ describe.skipIf(!HAS_CORPUS)('detection pipeline over real HTTP', () => {
     // Replay the playlist and every segment several times over, the way a
     // long-running player re-fetches things.
     for (let round = 0; round < 3; round++) {
-      // eslint-disable-next-line no-await-in-loop -- rounds must not overlap
       await feed(registry, ['hls-single/index.m3u8', 'hls-single/seg_000.ts']);
     }
 

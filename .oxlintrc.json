@@ -8,6 +8,7 @@
   },
   "ignorePatterns": ["node_modules", ".output", ".wxt", "dist", "test-corpus"],
   "rules": {
-    "no-console": "off"
+    "no-console": "off",
+    "no-await-in-loop": "off"
   }
 }

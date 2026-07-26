@@ -165,6 +165,47 @@ function base(
 }
 
 /**
+ * Expands a `'lazy'` variant into concrete segments.
+ *
+ * HLS master playlists list variants without segments so that showing the list
+ * costs one fetch rather than N. This is the second stage, run only for the
+ * variant the user actually picked (PLAN §5.3). DASH variants arrive resolved,
+ * so they pass straight through.
+ */
+export async function resolveVariant(
+  item: ResolvedItem,
+  variant: Variant,
+  fetchManifest: ManifestFetcher,
+): Promise<Variant> {
+  if (Array.isArray(variant.segments)) return variant;
+  if (variant.url === null) {
+    throw new ResolveError('That variant has no playlist URL, so its segments cannot be listed.');
+  }
+
+  let text: string;
+  try {
+    text = await fetchManifest(variant.url, item.requestContext);
+  } catch (error) {
+    throw new ResolveError('Could not fetch the media playlist for that variant.', error);
+  }
+
+  const parsed = parseHlsPlaylist(text, variant.url);
+  if (parsed.kind !== 'media') {
+    throw new ResolveError('Expected a media playlist but got a master playlist.');
+  }
+  // The media playlist can declare its own encryption even when the master did
+  // not, so the guard runs again here rather than trusting the earlier verdict.
+  if (parsed.protection.protected) {
+    throw new ResolveError(`Protected content — ${parsed.protection.reason}`);
+  }
+  if (parsed.live) {
+    throw new ResolveError('This is a live stream, which sluice does not support in v1.');
+  }
+
+  return applyMediaPlaylist(variant, parsed);
+}
+
+/**
  * Orders variants for display: video by height then bandwidth (best first),
  * then muxed, then audio-only. The list is what the user picks from, so the
  * thing they most likely want belongs at the top.

@@ -117,3 +117,38 @@ each. Newest last.
   `declarativeNetRequest` rule scoped to the in-flight request, which lands with
   the download engine in M3. The values are already captured and stored, so
   nothing has to be re-detected. Cookies and custom auth headers do work today.
+
+## M3 — Download engine
+
+- **The segment store is the source of truth for progress, not a counter.** A
+  job record persists the plan; which segments are done is read back from the
+  store on resume. Persisting a parallel list of completed sequences would be a
+  second copy of the same fact, free to drift from the first — and after a
+  worker eviction, the copy that matters is the bytes actually on disk.
+- **A job left `running` in storage comes back as `paused`, never trusted.** The
+  worker dying is exactly when that field is least reliable.
+- **404 and 410 are fatal too**, alongside the 401/403 that PLAN §5.6 names.
+  A missing segment will not appear on the fourth attempt, and burning four
+  attempts with backoff on each of 500 segments turns a fast failure into a
+  multi-minute one. 408, 429 and 5xx stay retryable.
+- **A range response of the wrong length is a hard failure, not a retry.** A
+  server that ignores `Range` returns the whole file; writing that as a segment
+  would corrupt the output with nothing surfacing as an error.
+- **Full jitter on backoff**, not a fixed multiplier: the delay is a random
+  fraction of `base * 2^(attempt-1)`, so a wave of segments failing together
+  does not retry in lockstep against an origin that is already struggling.
+- **Segments are written to a `.part` name and renamed.** An interrupted write
+  must never leave a short file that `list` would then report as complete — that
+  would corrupt a resumed download in the one place it is hardest to notice.
+- **Cancel deletes the staged segments; failing does not.** Cancelling is an
+  explicit "I don't want this", whereas a failure is something the user may well
+  want to resume. `remove` is the separate, explicit discard.
+- **`no-await-in-loop` is disabled repo-wide.** It fired fifteen times, every
+  one of them on a sequential await that is the design — the scheduler's worker
+  loop _is_ the concurrency control, and parallelising it would defeat the
+  point. A rule that only ever fires on correct code is misconfigured.
+- **Downloads persist to `storage.local`, detection to `storage.session`.** A
+  download should survive a browser restart; a page's detected media should not.
+- **The queue UI landed in M3 rather than M5.** PLAN §6 puts it in M5, but
+  progress reporting is an M3 deliverable and there was nowhere to show it.
+  Open-folder and retry-after-mux remain M5.
