@@ -1,0 +1,6 @@
+#EXTM3U
+# fixture: CODECS carries a comma *inside* quotes. This is the case a naive
+# split(',') attribute parser gets wrong, folding one attribute into two.
+#EXT-X-VERSION:3
+#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",FRAME-RATE=29.970
+muxed/index.m3u8

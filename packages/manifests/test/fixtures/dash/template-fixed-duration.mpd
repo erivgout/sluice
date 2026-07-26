@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: SegmentTemplate with @duration and NO SegmentTimeline. The segment
+     count has to be derived from the period duration: ceil(21 / 4) = 6, the
+     last one short. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     type="static" mediaPresentationDuration="PT21.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="v0" mimeType="video/mp4" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" duration="4000" initialization="init.mp4" media="seg-$Number$.m4s" startNumber="1" />
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

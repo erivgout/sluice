@@ -1,0 +1,18 @@
+#EXTM3U
+# fixture: implicit byte-range offsets across TWO files. The continuation cursor
+# is per-resource, so part-2 restarts at 0 rather than continuing part-1's end.
+#EXT-X-VERSION:4
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:100000@0
+part-1.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:50000
+part-1.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:80000@0
+part-2.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:60000
+part-2.ts
+#EXT-X-ENDLIST

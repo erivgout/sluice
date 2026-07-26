@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: three periods, as produced by mid-roll ad insertion. PLAN 5.4: v1
+     may read Period 0 only, but MUST warn rather than silently truncating --
+     the user would otherwise get a 10s file from a 30s presentation. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     type="static" mediaPresentationDuration="PT30.0S">
+  <Period id="content-1" start="PT0.0S" duration="PT10.0S">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" initialization="p1/init.mp4" media="p1/seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="5000" r="1" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+  <Period id="ad-1" start="PT10.0S" duration="PT10.0S">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="800000" width="854" height="480">
+        <SegmentTemplate timescale="1000" initialization="ad/init.mp4" media="ad/seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="5000" r="1" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+  <Period id="content-2" start="PT20.0S" duration="PT10.0S">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" initialization="p2/init.mp4" media="p2/seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="5000" r="1" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

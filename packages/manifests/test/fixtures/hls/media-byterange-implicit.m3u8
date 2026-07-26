@@ -1,0 +1,16 @@
+#EXTM3U
+# fixture: EXT-X-BYTERANGE with the offset omitted after the first entry.
+# RFC 8216 4.3.2.2: an absent offset continues from the end of the previous
+# sub-range OF THE SAME RESOURCE, so the cursor has to be tracked per URL.
+#EXT-X-VERSION:4
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:100000@0
+stream.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:120000
+stream.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:110000
+stream.ts
+#EXT-X-ENDLIST

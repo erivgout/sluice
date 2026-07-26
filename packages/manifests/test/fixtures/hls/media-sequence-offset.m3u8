@@ -1,0 +1,11 @@
+#EXTM3U
+# fixture: EXT-X-MEDIA-SEQUENCE is non-zero, so segment numbering starts there.
+# On-disk ordering depends on this being honoured.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXT-X-MEDIA-SEQUENCE:100
+#EXTINF:4.000,
+seg_100.ts
+#EXTINF:4.000,
+seg_101.ts
+#EXT-X-ENDLIST

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: $Bandwidth$ substitution plus a width specifier on $Number$, and a
+     literal $$ that must survive as a single dollar sign. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     type="static" mediaPresentationDuration="PT12.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="v0" mimeType="video/mp4" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" initialization="$Bandwidth$/init.mp4" media="$Bandwidth$/cost$$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline>
+            <S t="0" d="4000" r="2" />
+          </SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

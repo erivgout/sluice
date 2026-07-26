@@ -1,0 +1,12 @@
+#EXTM3U
+# fixture: no EXT-X-ENDLIST, so this is a live/sliding window playlist.
+# PLAN 5.3: mark unsupported in v1 rather than downloading a partial window.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:1427
+#EXTINF:6.000,
+seg_1427.ts
+#EXTINF:6.000,
+seg_1428.ts
+#EXTINF:6.000,
+seg_1429.ts

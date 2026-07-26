@@ -14,8 +14,11 @@ import { detect, normalizeUrl, stableId } from '@/lib/detect';
 import type { HeaderPair } from '@/lib/detect';
 import { ingest } from '@/lib/pipeline';
 import { MediaRegistry } from '@/lib/registry';
+import { ResolveError, resolveMedia } from '@/lib/resolve';
+import type { ResolvedItem } from '@/lib/resolve';
 import type { Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
+import type { RequestContext } from '@sluice/manifests';
 
 const SNAPSHOT_KEY = 'registry-snapshot';
 const BADGE_COLOR = '#14b2cd';
@@ -31,6 +34,12 @@ const MAX_PENDING_REQUESTS = 512;
 export default defineBackground(() => {
   let registry = new MediaRegistry();
   const pendingHeaders = new Map<string, HeaderPair[]>();
+  /**
+   * Parsed manifests, keyed by detected-item id. Reopening the popup should not
+   * refetch, and a master playlist's variants do not change under us. Cleared
+   * with the tab, so it cannot outlive the page it describes.
+   */
+  const resolvedCache = new Map<string, ResolvedItem>();
 
   /**
    * The worker can be evicted at any time, so the registry is mirrored into
@@ -79,6 +88,16 @@ export default defineBackground(() => {
 
   async function afterChange(tabId: number): Promise<void> {
     await Promise.all([persist(), updateBadge(tabId)]);
+  }
+
+  /**
+   * Drops a tab's registry entries and any manifests parsed for them. Clearing
+   * the cache matters: ids are a hash of (tabId, url), so a tab that navigates
+   * back to the same page would otherwise be handed a stale parse.
+   */
+  function forgetTab(tabId: number): void {
+    for (const item of registry.list(tabId)) resolvedCache.delete(item.id);
+    registry.clearTab(tabId);
   }
 
   browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
@@ -146,7 +165,7 @@ export default defineBackground(() => {
     (details) => {
       if (details.tabId < 0) return;
       void restored.then(async () => {
-        registry.clearTab(details.tabId);
+        forgetTab(details.tabId);
         await afterChange(details.tabId);
       });
     },
@@ -155,7 +174,7 @@ export default defineBackground(() => {
 
   browser.tabs.onRemoved.addListener((tabId) => {
     void restored.then(async () => {
-      registry.clearTab(tabId);
+      forgetTab(tabId);
       await persist();
     });
   });
@@ -170,6 +189,29 @@ export default defineBackground(() => {
             type: 'media-list' as const,
             items: registry.list(message.tabId),
           }));
+
+        case 'resolve-media':
+          return restored.then(async (): Promise<Response> => {
+            const cached = resolvedCache.get(message.id);
+            if (cached) return { type: 'media-resolved', item: cached };
+
+            const detected = registry.list(message.tabId).find((item) => item.id === message.id);
+            if (!detected) return { type: 'error', message: 'That media is no longer detected.' };
+
+            try {
+              const item = await resolveMedia(detected, fetchManifest);
+              resolvedCache.set(message.id, item);
+              return { type: 'media-resolved', item };
+            } catch (error) {
+              return {
+                type: 'error',
+                message:
+                  error instanceof ResolveError
+                    ? error.message
+                    : `Could not read the manifest: ${String(error)}`,
+              };
+            }
+          });
 
         case 'dom-media': {
           const tabId = sender.tab?.id;
@@ -218,6 +260,34 @@ export default defineBackground(() => {
     },
   );
 });
+
+/**
+ * Fetches a manifest, replaying as much of the captured request context as the
+ * platform allows.
+ *
+ * Known gap: `Referer` and `Origin` are forbidden header names, so `fetch`
+ * silently drops them. A CDN that gates on `Referer` will therefore still refuse
+ * us. Replaying those properly needs a `declarativeNetRequest` rule scoped to
+ * the in-flight request, which lands with the download engine in M3 — the
+ * captured values are already stored, so nothing has to be re-detected.
+ */
+async function fetchManifest(url: string, context: RequestContext): Promise<string> {
+  const response = await fetch(url, {
+    // Cookies are the most common gate, and the browser attaches them itself.
+    credentials: 'include',
+    headers: context.extraHeaders,
+    redirect: 'follow',
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401 || response.status === 403
+        ? `The server refused the request (HTTP ${response.status}). It likely requires headers the extension cannot yet replay.`
+        : `The server returned HTTP ${response.status}.`,
+    );
+  }
+  return response.text();
+}
 
 /**
  * Firefox exposes the full document URL as `documentUrl`; Chrome exposes only an

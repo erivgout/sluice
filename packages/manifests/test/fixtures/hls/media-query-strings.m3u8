@@ -1,0 +1,10 @@
+#EXTM3U
+# fixture: segment URIs carry signed query strings. These must survive
+# resolution intact -- dropping the token turns every segment fetch into a 403.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.000,
+seg_000.ts?token=abc123&expires=1900000000
+#EXTINF:4.000,
+seg_001.ts?token=def456&expires=1900000000
+#EXT-X-ENDLIST

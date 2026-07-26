@@ -1,0 +1,12 @@
+#EXTM3U
+# fixture: segment URIs walk up out of the playlist's directory with '../', and
+# one is root-absolute. Resolution is against the PLAYLIST url (PLAN 5.3).
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.000,
+../shared/seg_000.ts
+#EXTINF:4.000,
+../../pool/seg_001.ts
+#EXTINF:4.000,
+/absolute/seg_002.ts
+#EXT-X-ENDLIST

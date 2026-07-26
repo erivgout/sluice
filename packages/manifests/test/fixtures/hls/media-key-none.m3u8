@@ -1,0 +1,11 @@
+#EXTM3U
+# fixture: NOT protected. METHOD=NONE explicitly turns encryption off; a common
+# packager emission. Must parse and remain downloadable.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:4.000,
+seg_000.ts
+#EXTINF:4.000,
+seg_001.ts
+#EXT-X-ENDLIST

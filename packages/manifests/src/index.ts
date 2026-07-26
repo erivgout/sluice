@@ -9,7 +9,19 @@ export type {
   Variant,
 } from './types';
 
-// M2 adds:
-//   export { parseHlsPlaylist } from './hls';
-//   export { parseMpd } from './dash';
-//   export { inspectProtection } from './protection';
+export { inspectProtection, protectionLabel } from './protection';
+export type { ProtectionEvidence } from './protection';
+
+export { resolveUrl, resolveBaseUrl } from './url';
+
+export { parseHlsPlaylist, applyMediaPlaylist, HlsParseError } from './hls';
+export type {
+  HlsMasterPlaylist,
+  HlsMediaPlaylist,
+  HlsPlaylist,
+  HlsRendition,
+  HlsRenditionType,
+} from './hls';
+
+export { parseMpd, DashParseError } from './dash';
+export type { DashManifest } from './dash';

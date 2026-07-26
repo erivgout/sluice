@@ -91,6 +91,44 @@ handle it. The line between the two is jurisdiction-dependent, and this is a
 portfolio project — the value of getting that call exactly right is far lower
 than the cost of getting it wrong. Refusing is the cheap, defensible option.
 
+### The XML parser is ours _(M2)_
+
+DASH manifests are XML, and there are three obvious ways to parse them. We use
+none of them:
+
+- **`DOMParser`** does not exist in an MV3 service worker. Depending on it would
+  push every DASH parse through an offscreen document — a lot of plumbing to
+  avoid ~200 lines, and it would put a message hop in the middle of the parser.
+- **An XML library** would break the dependency-free rule for
+  `packages/manifests`, which exists so the load-bearing correctness surface can
+  be tested and reasoned about in isolation.
+- **Regex** is explicitly forbidden by the plan, and rightly: it cannot track
+  quoting, comments or CDATA, which is where the bugs live.
+
+So `src/dash/xml.ts` is a hand-written scanner covering the subset MPD uses. It
+does not do DTDs, entity declarations or namespace resolution — prefixes stay on
+the name verbatim, which is what the MPD parser wants anyway (`cenc:pssh`).
+
+### Purity is enforced by the type checker, not by convention _(M2)_
+
+`packages/manifests` compiles with `lib: ["ES2023"]` and `types: []`. With
+neither `DOM` nor `node` in scope, `fetch`, `document`, `Buffer` and `fs` are not
+merely discouraged — they do not typecheck. The single global the parsers do need
+is declared explicitly in `src/globals.d.ts`. Tests read fixtures off disk, so
+they are checked under a separate `tsconfig.test.json` that does include Node.
+
+### The guard reads the whole manifest _(M2)_
+
+Two decisions in `protection.ts` that are easy to get wrong the other way:
+
+- **It scans the entire MPD, not the period v1 would download.** Protection
+  declared in a later period is still protection.
+- **It reports the most informative reason, not the first one found.** Manifests
+  routinely declare generic `mp4protection` before the element that names the key
+  system, so document order would consistently surface the less useful message.
+  The ranking chooses only _between refusals_; it cannot turn one into an allow,
+  and a test pins that.
+
 ### No site-specific code
 
 Generic protocol handling only. A site that does not work is a documented

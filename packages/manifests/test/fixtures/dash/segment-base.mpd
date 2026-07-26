@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: SegmentBase, the on-demand profile. One self-contained file per
+     Representation, addressed by byte ranges; the indexRange points at a sidx
+     box. v1 downloads the whole file rather than parsing the sidx. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"
+     type="static" mediaPresentationDuration="PT12.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" subsegmentAlignment="true">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <BaseURL>video-720.mp4</BaseURL>
+        <SegmentBase indexRange="1201-2400">
+          <Initialization range="0-1200" />
+        </SegmentBase>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4">
+      <Representation id="a0" codecs="mp4a.40.2" bandwidth="128000">
+        <BaseURL>audio-128.mp4</BaseURL>
+        <SegmentBase indexRange="900-1800">
+          <Initialization range="0-899" />
+        </SegmentBase>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

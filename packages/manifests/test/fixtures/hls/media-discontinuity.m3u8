@@ -1,0 +1,15 @@
+#EXTM3U
+# fixture: EXT-X-DISCONTINUITY between segments, as inserted for ad breaks or a
+# codec change. Segments either side still belong to one playlist; the count is
+# surfaced because it affects whether a plain concatenation will play.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.000,
+seg_000.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:2.000,
+ad_000.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:4.000,
+seg_001.ts
+#EXT-X-ENDLIST

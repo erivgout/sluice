@@ -1,0 +1,13 @@
+#EXTM3U
+# fixture: EXT-X-MAP whose init segment is itself a byte range of the media
+# file -- the single-file fMP4 packaging.
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:4
+#EXT-X-MAP:URI="stream.mp4",BYTERANGE="1200@0"
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:98800@1200
+stream.mp4
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:101000
+stream.mp4
+#EXT-X-ENDLIST

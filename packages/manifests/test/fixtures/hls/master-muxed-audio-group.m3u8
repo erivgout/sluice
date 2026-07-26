@@ -1,0 +1,8 @@
+#EXTM3U
+# fixture: an AUDIO group whose renditions have NO URI, meaning the audio is
+# muxed into each variant after all. Must stay 'muxed', not become 'video' --
+# the difference decides whether a second download is needed.
+#EXT-X-VERSION:4
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2",AUDIO="aud"
+video/360.m3u8

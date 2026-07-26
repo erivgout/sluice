@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: SegmentList whose entries are byte ranges of one file. DASH ranges
+     are INCLUSIVE ("0-1199" is 1200 bytes), unlike HLS byteranges which give a
+     length -- converting between them is a classic off-by-one. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-main:2011"
+     type="static" mediaPresentationDuration="PT12.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <BaseURL>v0/stream.mp4</BaseURL>
+        <SegmentList timescale="1000" duration="4000">
+          <Initialization range="0-1199" />
+          <SegmentURL mediaRange="1200-101199" />
+          <SegmentURL mediaRange="101200-201199" />
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

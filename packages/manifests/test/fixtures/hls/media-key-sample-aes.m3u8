@@ -1,0 +1,9 @@
+#EXTM3U
+# fixture: PROTECTED. SAMPLE-AES is sample-level encryption backed by an EME key
+# system. Unconditional refusal.
+#EXT-X-VERSION:5
+#EXT-X-TARGETDURATION:4
+#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://key-id",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+#EXTINF:4.000,
+seg_000.ts
+#EXT-X-ENDLIST

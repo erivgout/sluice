@@ -1,0 +1,10 @@
+#EXTM3U
+# fixture: EXTINF carries a title after the comma, and one title itself contains
+# a comma. The duration must come from the part before the FIRST comma.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:10
+#EXTINF:9.009,Segment one, with a comma in its title
+seg_000.ts
+#EXTINF:9.009,another title
+seg_001.ts
+#EXT-X-ENDLIST

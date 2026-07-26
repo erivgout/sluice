@@ -1,0 +1,9 @@
+{
+  // Tests read fixtures off disk, so unlike `src` they get Node types.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": ["src/**/*", "test/**/*"]
+}

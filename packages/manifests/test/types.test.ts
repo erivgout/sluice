@@ -26,6 +26,7 @@ describe('core model', () => {
       variants: [
         {
           id: 'v0',
+          url: 'https://cdn.example.invalid/clip.mp4',
           contentType: 'muxed',
           codec: 'avc1.640028',
           width: 1920,

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: a compound ISO 8601 duration (1h 1m 1.5s = 3661.5s) rather than the
+     usual bare PTnS. Getting this wrong misreports every duration in the UI. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     type="static" mediaPresentationDuration="PT1H1M1.5S" minBufferTime="PT1.5S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" initialization="init.mp4" media="seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="4000" r="2" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

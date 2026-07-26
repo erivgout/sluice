@@ -1,0 +1,16 @@
+#EXTM3U
+# fixture: EXT-X-BYTERANGE with an explicit offset on every segment. All
+# segments address sub-ranges of one file.
+#EXT-X-VERSION:4
+#EXT-X-TARGETDURATION:4
+#EXT-X-MEDIA-SEQUENCE:0
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:100000@0
+stream.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:120000@100000
+stream.ts
+#EXTINF:4.000,
+#EXT-X-BYTERANGE:110000@220000
+stream.ts
+#EXT-X-ENDLIST

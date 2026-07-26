@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: SegmentList rather than SegmentTemplate. Each segment is named
+     explicitly, and the Initialization carries a sourceURL. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-main:2011"
+     type="static" mediaPresentationDuration="PT12.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video" mimeType="video/mp4">
+      <Representation id="v0" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentList timescale="1000" duration="4000">
+          <Initialization sourceURL="v0/init.mp4" />
+          <SegmentURL media="v0/seg-1.m4s" />
+          <SegmentURL media="v0/seg-2.m4s" />
+          <SegmentURL media="v0/seg-3.m4s" />
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

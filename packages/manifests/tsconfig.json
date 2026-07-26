@@ -1,8 +1,15 @@
 {
+  // `src` only, and with no ambient types at all. That is the point: with
+  // neither `DOM` nor `node` in scope, `fetch`, `document`, `Buffer` and `fs`
+  // are unavailable, so this package's purity is enforced by the type checker
+  // rather than by convention. The one global it does use is declared in
+  // `src/globals.d.ts`.
+  //
+  // Tests need Node, so they are checked separately — see tsconfig.test.json.
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023"],
     "types": []
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["src/**/*"]
 }

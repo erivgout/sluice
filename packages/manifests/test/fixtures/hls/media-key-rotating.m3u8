@@ -1,0 +1,12 @@
+#EXTM3U
+# fixture: PROTECTED. Keys rotate mid-playlist, starting with METHOD=NONE. A
+# guard that only inspected the first EXT-X-KEY would wave this through.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:4.000,
+seg_000.ts
+#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example.invalid/k2"
+#EXTINF:4.000,
+seg_001.ts
+#EXT-X-ENDLIST

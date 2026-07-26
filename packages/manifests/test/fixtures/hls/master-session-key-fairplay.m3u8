@@ -1,0 +1,7 @@
+#EXTM3U
+# fixture: PROTECTED. FairPlay via com.apple.streamingkeydelivery on a session
+# key. Same refusal as the UUID form, different KEYFORMAT spelling.
+#EXT-X-VERSION:5
+#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="skd://key-id",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720
+video/720.m3u8

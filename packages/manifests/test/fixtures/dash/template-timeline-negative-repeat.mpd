@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fixture: S@r="-1" means "repeat until the period ends". Without the period
+     duration there is no terminating condition, so the parser must use
+     mediaPresentationDuration rather than looping forever. 24s / 4s = 6. -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     type="static" mediaPresentationDuration="PT24.0S">
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="v0" mimeType="video/mp4" codecs="avc1.4d401f" bandwidth="1200000" width="1280" height="720">
+        <SegmentTemplate timescale="1000" initialization="init.mp4" media="seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline>
+            <S t="0" d="4000" r="-1" />
+          </SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

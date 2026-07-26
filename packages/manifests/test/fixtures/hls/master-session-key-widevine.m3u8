@@ -1,0 +1,7 @@
+#EXTM3U
+# fixture: PROTECTED. EXT-X-SESSION-KEY naming the Widevine key system. Must be
+# refused at parse time -- KEYFORMAT is a UUID, not 'identity'.
+#EXT-X-VERSION:5
+#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="skd://key-id",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1"
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,CODECS="avc1.4d401f"
+video/720.m3u8

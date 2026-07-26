@@ -1,0 +1,8 @@
+#EXTM3U
+# fixture: variant URIs are absolute and on a different host from the playlist,
+# including a protocol-relative one. Resolution must leave the host alone.
+#EXT-X-VERSION:3
+#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480,CODECS="avc1.4d401e"
+https://edge.example.invalid/v2/480/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"
+//edge.example.invalid/v2/720/index.m3u8

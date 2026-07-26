@@ -33,6 +33,12 @@ export type Segment = {
  */
 export type Variant = {
   id: string;
+  /**
+   * Where this variant's own manifest lives — the media playlist URI for HLS,
+   * the manifest URL for DASH. Required to resolve a `'lazy'` variant later;
+   * without it the segment list can never be fetched.
+   */
+  url: string | null;
   contentType: ContentType;
   /** RFC 6381 codec string, e.g. `avc1.640028`. */
   codec: string | null;

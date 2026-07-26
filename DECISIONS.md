@@ -77,3 +77,43 @@ each. Newest last.
   well that a default-quality clip fell under the 512 KB progressive threshold at
   short `--duration` values, so the fixture silently stopped exercising the rule
   it exists for. It now declares a minimum size that generation enforces.
+
+## M2 — Parsers and the protection guard
+
+- **The MPD XML parser is hand-written** (`src/dash/xml.ts`) rather than using
+  `DOMParser` or an XML library. `DOMParser` does not exist in an MV3 service
+  worker, so depending on it would force every DASH parse through an offscreen
+  document; and an XML library would break the package's dependency-free rule.
+  PLAN §5.4 forbids regexing XML, and this does not — it is a real scanner that
+  tracks quoting, comments and CDATA.
+- **`packages/manifests` compiles with no ambient types at all.**
+  `tsconfig.json` covers `src` with `lib: ["ES2023"], types: []`, so `fetch`,
+  `document`, `Buffer` and `fs` are unavailable and the package's purity is
+  enforced by the type checker rather than by convention. The one global it does
+  need, WHATWG `URL`, is declared in `src/globals.d.ts`. Tests need Node, so they
+  are checked separately via `tsconfig.test.json`.
+- **`Variant` gained a `url` field**, which PLAN §5.1 does not list. A `'lazy'`
+  variant is unresolvable without knowing where its own media playlist lives.
+- **The protection guard reports the most _informative_ reason, not the first.**
+  Manifests routinely declare generic `mp4protection` before the element naming
+  the key system, so document order would consistently show the less useful of
+  the two. The ranking chooses only between refusals — it can never turn one
+  into an allow, and there is a test pinning that.
+- **The guard scans the whole MPD, not just the period v1 downloads.** Otherwise
+  protection declared in a later period would be invisible to it.
+- **49 fixtures, against a required 25.** The fixture list doubles as the parser
+  spec; each states the edge case it exists for. The set that must be _refused_
+  is written out explicitly in `test/sweep.test.ts` rather than derived from
+  filenames, so it can be read and reviewed directly.
+- **Fixtures are realistic, not real.** PLAN §7 asks for "real-world manifests,
+  sanitized"; PLAN §9 forbids naming or targeting any commercial service. These
+  are modelled on common packager output with `.invalid` hostnames, which
+  satisfies the first without brushing against the second.
+- **Oracle divergences are listed with reasons** in `test/oracle.test.ts` rather
+  than the assertions being loosened. A silent divergence is the exact failure
+  that cross-checking exists to catch.
+- **`Referer` and `Origin` are not yet replayed on manifest fetches.** They are
+  forbidden header names, so `fetch` drops them silently; replaying them needs a
+  `declarativeNetRequest` rule scoped to the in-flight request, which lands with
+  the download engine in M3. The values are already captured and stored, so
+  nothing has to be re-detected. Cookies and custom auth headers do work today.

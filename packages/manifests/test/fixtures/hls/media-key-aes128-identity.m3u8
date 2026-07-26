@@ -1,0 +1,12 @@
+#EXTM3U
+# fixture: PROTECTED (deliberate over-refusal). AES-128 with KEYFORMAT=identity
+# is often plain access control rather than DRM, and other tools handle it.
+# PLAN 5.5 refuses it anyway; see docs/architecture.md for why.
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:4
+#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example.invalid/k1",IV=0x9c7db8778570d05c3f4e2b1f0d5a6c33
+#EXTINF:4.000,
+seg_000.ts
+#EXTINF:4.000,
+seg_001.ts
+#EXT-X-ENDLIST
