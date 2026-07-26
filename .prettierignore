@@ -1,0 +1,12 @@
+node_modules/
+.output/
+.wxt/
+dist/
+test-corpus/
+pnpm-lock.yaml
+LICENSE
+*.png
+
+# The project brief, kept byte-identical to the document it came from.
+# Deviations from it belong in DECISIONS.md, not in edits to it.
+PLAN.md

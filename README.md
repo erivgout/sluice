@@ -1,0 +1,132 @@
+# openvdh
+
+A browser extension that detects media on the pages you visit, lists the quality
+variants that are actually available, downloads the underlying segments, and
+produces a single playable file — with a small native companion that handles
+remuxing via ffmpeg, because the browser sandbox can't.
+
+Chrome and Firefox, Manifest V3.
+
+> **Status: milestone 0 of 6.** The scaffold builds and CI is green. Detection,
+> parsing, downloading and muxing land in milestones 1–5. See [PLAN.md](PLAN.md)
+> for the full roadmap and [DECISIONS.md](DECISIONS.md) for deviations from it.
+
+## What it does
+
+- Detects **HLS** (`.m3u8`), **DASH** (`.mpd`) and **progressive** (`.mp4`,
+  `.webm`, `.mp3`) media by observing network traffic — not by scraping the DOM,
+  because modern players hide behind `blob:` URLs and Media Source Extensions.
+- Parses master and media playlists itself and shows you the real variant list:
+  resolution, bitrate, codec, duration.
+- Downloads segments in parallel with retry, backoff and resume, staging to OPFS
+  so a large download doesn't exhaust memory.
+- Replays the original request context (cookies, `Referer`, `Origin`, auth
+  headers) on every segment fetch, which is what most "detected it but the
+  download 403s" failures come down to.
+- Hands the staged segments to a native host that remuxes them with
+  `ffmpeg -c copy` into one file.
+
+## What it deliberately does not do
+
+**It does not circumvent DRM.** If a DASH manifest carries a `ContentProtection`
+element or a PSSH box, or an HLS playlist declares `SAMPLE-AES` or a non-identity
+`KEYFORMAT`, the item is refused at parse time and shown as protected. There is
+no override flag, and adding one is not a welcome contribution. See
+[docs/architecture.md](docs/architecture.md) for the full refusal set and the
+reasoning.
+
+You are responsible for respecting the terms of service and copyright of the
+sites you use this on.
+
+It also contains no telemetry, no analytics, no accounts, and no site-specific
+code. A site that doesn't work is a documented limitation, not a patch target.
+
+## Repository layout
+
+```
+packages/manifests/   HLS + DASH parsers and the protection guard. Pure, no deps.
+packages/engine/      Download scheduler, OPFS staging, job state machine.
+extension/            WXT + Preact extension: background, content script, popup.
+native-host/          Go binary: stdio protocol, ffmpeg invocation, installer.
+scripts/              Test-corpus and icon generation.
+docs/                 Wire protocol and architecture notes.
+```
+
+## Development
+
+Requires Node 20+, [pnpm](https://pnpm.io), Go 1.22+, and ffmpeg on `PATH`.
+
+```bash
+pnpm install
+```
+
+Run the extension with hot reload:
+
+```bash
+pnpm dev
+```
+
+Build loadable unpacked extensions for both browsers:
+
+```bash
+pnpm build:chrome && pnpm build:firefox
+```
+
+Output lands in `extension/.output/chrome-mv3/` and
+`extension/.output/firefox-mv3/`. Load it via `chrome://extensions` → _Load
+unpacked_, or `about:debugging` → _Load Temporary Add-on_ (pick `manifest.json`).
+
+Tests, types and lint:
+
+```bash
+pnpm test && pnpm typecheck && pnpm lint
+```
+
+Native host:
+
+```bash
+cd native-host && go test ./... && go build .
+```
+
+### Test corpus
+
+We never test against third-party websites — it's flaky, rude and unshippable in
+CI. Instead the test suite runs against synthetic HLS, DASH and progressive
+sources generated locally with ffmpeg:
+
+```bash
+pnpm corpus
+```
+
+This writes `test-corpus/` (gitignored; the generation script is the committed
+source of truth). Each target exists to exercise a specific parser edge case —
+byte ranges, `EXT-X-MAP` init segments, alternate audio groups, `SegmentTimeline`
+— and says so in `scripts/gen-test-corpus.mjs`.
+
+### Icons
+
+`pnpm icons` regenerates `extension/public/icon/*.png` from the analytic shape
+definition in `scripts/generate-icons.mjs`. The PNGs are committed so a fresh
+clone builds without running it.
+
+## Installing the native host
+
+Not yet implemented — milestone 4. It will be `openvdh-host install`, with
+`uninstall` alongside it, covering Chrome and Firefox on Linux, macOS and
+Windows. The protocol it speaks is specified in
+[docs/protocol.md](docs/protocol.md).
+
+Without the host the extension still works in a degraded mode: progressive files
+download directly, and single-track fMP4 HLS is concatenated in-browser.
+Anything needing a real mux shows an actionable "install the companion app"
+message rather than producing a broken file.
+
+## Distribution
+
+Chrome Web Store policy on downloader extensions moves around, so the intended
+distribution path is a self-hosted unpacked/CRX build plus a Firefox AMO listing.
+This is a note about reality, not something the architecture is designed around.
+
+## License
+
+[GPL-3.0-or-later](LICENSE).

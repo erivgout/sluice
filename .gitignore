@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.output/
+.wxt/
+*.tsbuildinfo
+
+# Generated ffmpeg test corpus — regenerate with `pnpm corpus`.
+# The generation script is committed; the media it produces is not.
+test-corpus/
+
+# Go build output. `go build ./...` names the binary after the directory, so
+# match anything unsuffixed or .exe rather than just the release name.
+native-host/*.exe
+native-host/native-host
+native-host/openvdh-host
+native-host/dist/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

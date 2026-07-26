@@ -1,0 +1,17 @@
+{
+  // WXT generates .wxt/tsconfig.json on `wxt prepare`. It owns `include` (which
+  // pulls in the generated auto-import and asset-module declarations), so this
+  // file only layers on the strictness the rest of the workspace uses.
+  "extends": "./.wxt/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
+  }
+}

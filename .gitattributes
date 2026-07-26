@@ -1,0 +1,20 @@
+# Default: normalize to LF in the repo.
+* text=auto eol=lf
+
+# Manifest fixtures are parsed byte-for-byte; keep line endings stable across
+# platforms so byte-range and line-offset assertions don't shift on Windows.
+*.m3u8 text eol=lf
+*.mpd text eol=lf
+packages/manifests/test/fixtures/** text eol=lf
+
+# NOTE: `.ts` is ambiguous in this project — TypeScript source *and* MPEG-TS
+# media segments. Source is text (covered by the default above); any committed
+# media segment must live under a path matched below so git never rewrites it.
+**/segments/** binary
+**/*.seg.ts binary
+*.m4s binary
+*.mp4 binary
+*.m4a binary
+*.webm binary
+*.aac binary
+*.png binary
