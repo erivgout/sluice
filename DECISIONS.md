@@ -5,8 +5,8 @@ each. Newest last.
 
 ## M0 — Scaffold
 
-- **Go module path is `github.com/sluice/sluice/native-host`.** Placeholder —
-  update it when the repository actually exists somewhere.
+- **Go module path is `github.com/erivgout/sluice/native-host`**, matching the
+  repository it now lives in. (It was a placeholder until M6.)
 - **TypeScript 7** (the native compiler) rather than 5.9. It is the current
   stable release and typechecks the workspace cleanly; drop to `^5.9.3` if a
   toolchain incompatibility surfaces.

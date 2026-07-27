@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sluice/sluice/native-host/ffmpeg"
-	"github.com/sluice/sluice/native-host/paths"
-	"github.com/sluice/sluice/native-host/protocol"
+	"github.com/erivgout/sluice/native-host/ffmpeg"
+	"github.com/erivgout/sluice/native-host/paths"
+	"github.com/erivgout/sluice/native-host/protocol"
 )
 
 // Host runs the stdio message loop.

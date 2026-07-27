@@ -87,8 +87,43 @@ pnpm build:chrome && pnpm build:firefox
 ```
 
 Output lands in `extension/.output/chrome-mv3/` and
-`extension/.output/firefox-mv3/`. Load it via `chrome://extensions` → _Load
-unpacked_, or `about:debugging` → _Load Temporary Add-on_ (pick `manifest.json`).
+`extension/.output/firefox-mv3/`. See [Loading it](#loading-it) below.
+
+## Loading it
+
+Every Chromium browser uses the `chrome-mv3` build — Chrome, **Brave**, Edge,
+Vivaldi, and Chromium itself.
+
+**Brave** (and Chrome, Edge, Vivaldi):
+
+1. Go to `brave://extensions` — `chrome://extensions` on the others.
+2. Turn on **Developer mode**, top right.
+3. **Load unpacked** → select `extension/.output/chrome-mv3/`.
+4. Copy the **ID** from the extension's card. The next step needs it.
+
+**Firefox:** `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**
+→ pick `extension/.output/firefox-mv3/manifest.json`. Firefox forgets temporary
+add-ons when it restarts.
+
+Then register the companion app with the id you copied:
+
+```bash
+cd native-host && go build -o sluice-host . && ./sluice-host install --chrome-id <id>
+```
+
+**Restart the browser afterwards** — it only reads the native messaging
+registration at startup. `install` prints a line per browser, so you can see
+whether Brave was actually picked up:
+
+```
+  ok       Brave            HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\dev.sluice.host
+```
+
+If Brave says `skipped`, it is either not installed where the host looked, or you
+did not pass `--chrome-id`. Use `--browser brave` to work on it alone.
+
+To check the extension can actually reach the host, open the popup: the footer
+says either "Companion app ready · ffmpeg <version>" or exactly what is wrong.
 
 Tests, types and lint:
 
@@ -148,11 +183,16 @@ cd native-host && go build -o sluice-host .
 ./sluice-host install --chrome-id <your-extension-id>
 ```
 
-Find the extension id at `chrome://extensions` with Developer mode on. Firefox
-needs no id — it is matched by the extension's own gecko id. Chromium browsers
-are **skipped without `--chrome-id`**, because a manifest with no allowed origins
-installs cleanly and then never works, which is a worse outcome than not
-installing it.
+Registers with every browser it finds: Chrome, **Brave**, Edge, Vivaldi,
+Chromium and Firefox. Each Chromium fork keeps its native messaging registration
+in its own location, so they are separate targets — registering for "Chromium"
+does not cover Brave.
+
+Find the extension id at `brave://extensions` / `chrome://extensions` with
+Developer mode on. Firefox needs no id — it is matched by the extension's own
+gecko id. Chromium browsers are **skipped without `--chrome-id`**, because a
+manifest with no allowed origins installs cleanly and then never works, which is
+a worse outcome than not installing it.
 
 `./sluice-host uninstall` removes every registration. `./sluice-host probe`
 reports whether ffmpeg can be found and where output is allowed to go. If ffmpeg

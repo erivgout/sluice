@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sluice/sluice/native-host/ffmpeg"
-	"github.com/sluice/sluice/native-host/protocol"
+	"github.com/erivgout/sluice/native-host/ffmpeg"
+	"github.com/erivgout/sluice/native-host/protocol"
 )
 
 // frame encodes a message the way the browser would.

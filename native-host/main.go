@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sluice/sluice/native-host/ffmpeg"
-	"github.com/sluice/sluice/native-host/install"
-	"github.com/sluice/sluice/native-host/paths"
+	"github.com/erivgout/sluice/native-host/ffmpeg"
+	"github.com/erivgout/sluice/native-host/install"
+	"github.com/erivgout/sluice/native-host/paths"
 )
 
 // Version is the host version reported in the `ready` message. It must stay in

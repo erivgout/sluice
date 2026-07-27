@@ -57,20 +57,32 @@ type manifest struct {
 }
 
 // Browsers returns every registration target for the current OS.
+//
+// Chromium forks do not share a manifest location: Brave keeps its profile under
+// BraveSoftware/Brave-Browser, Edge under its own name, and so on. Registering
+// for "Chromium" therefore covers none of them, and each needs its own entry.
+// Adding another fork is one line per platform.
 func Browsers() []Browser {
 	switch runtime.GOOS {
 	case "darwin":
+		support := func(parts ...string) []string {
+			return append([]string{"Library", "Application Support"}, append(parts, "NativeMessagingHosts")...)
+		}
 		return []Browser{
-			{Key: "chrome", Label: "Google Chrome", ManifestDir: []string{"Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts"}},
-			{Key: "chrome-beta", Label: "Chrome Beta", ManifestDir: []string{"Library", "Application Support", "Google", "Chrome Beta", "NativeMessagingHosts"}},
-			{Key: "chromium", Label: "Chromium", ManifestDir: []string{"Library", "Application Support", "Chromium", "NativeMessagingHosts"}},
-			{Key: "edge", Label: "Microsoft Edge", ManifestDir: []string{"Library", "Application Support", "Microsoft Edge", "NativeMessagingHosts"}},
-			{Key: "firefox", Label: "Firefox", Firefox: true, ManifestDir: []string{"Library", "Application Support", "Mozilla", "NativeMessagingHosts"}},
+			{Key: "chrome", Label: "Google Chrome", ManifestDir: support("Google", "Chrome")},
+			{Key: "chrome-beta", Label: "Chrome Beta", ManifestDir: support("Google", "Chrome Beta")},
+			{Key: "chromium", Label: "Chromium", ManifestDir: support("Chromium")},
+			{Key: "brave", Label: "Brave", ManifestDir: support("BraveSoftware", "Brave-Browser")},
+			{Key: "vivaldi", Label: "Vivaldi", ManifestDir: support("Vivaldi")},
+			{Key: "edge", Label: "Microsoft Edge", ManifestDir: support("Microsoft Edge")},
+			{Key: "firefox", Label: "Firefox", Firefox: true, ManifestDir: support("Mozilla")},
 		}
 	case "windows":
 		return []Browser{
 			{Key: "chrome", Label: "Google Chrome", RegistryKey: `Software\Google\Chrome\NativeMessagingHosts\` + HostName},
 			{Key: "chromium", Label: "Chromium", RegistryKey: `Software\Chromium\NativeMessagingHosts\` + HostName},
+			{Key: "brave", Label: "Brave", RegistryKey: `Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\` + HostName},
+			{Key: "vivaldi", Label: "Vivaldi", RegistryKey: `Software\Vivaldi\NativeMessagingHosts\` + HostName},
 			{Key: "edge", Label: "Microsoft Edge", RegistryKey: `Software\Microsoft\Edge\NativeMessagingHosts\` + HostName},
 			{Key: "firefox", Label: "Firefox", Firefox: true, RegistryKey: `Software\Mozilla\NativeMessagingHosts\` + HostName},
 		}
@@ -78,6 +90,8 @@ func Browsers() []Browser {
 		return []Browser{
 			{Key: "chrome", Label: "Google Chrome", ManifestDir: []string{".config", "google-chrome", "NativeMessagingHosts"}},
 			{Key: "chromium", Label: "Chromium", ManifestDir: []string{".config", "chromium", "NativeMessagingHosts"}},
+			{Key: "brave", Label: "Brave", ManifestDir: []string{".config", "BraveSoftware", "Brave-Browser", "NativeMessagingHosts"}},
+			{Key: "vivaldi", Label: "Vivaldi", ManifestDir: []string{".config", "vivaldi", "NativeMessagingHosts"}},
 			{Key: "edge", Label: "Microsoft Edge", ManifestDir: []string{".config", "microsoft-edge", "NativeMessagingHosts"}},
 			{Key: "firefox", Label: "Firefox", Firefox: true, ManifestDir: []string{".mozilla", "native-messaging-hosts"}},
 		}

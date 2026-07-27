@@ -1,3 +1,3 @@
-module github.com/sluice/sluice/native-host
+module github.com/erivgout/sluice/native-host
 
 go 1.22

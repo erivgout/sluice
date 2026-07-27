@@ -302,3 +302,51 @@ func firefoxDir() []string {
 	}
 	return nil
 }
+
+// Chromium forks each keep their own profile directory, so registering for
+// "Chromium" covers none of them. A missing fork is invisible: install reports
+// success and the browser simply never launches the host.
+func TestChromiumForksHaveTheirOwnTargets(t *testing.T) {
+	byKey := map[string]Browser{}
+	for _, browser := range Browsers() {
+		byKey[browser.Key] = browser
+	}
+
+	for _, key := range []string{"chrome", "chromium", "brave", "vivaldi", "edge"} {
+		browser, found := byKey[key]
+		if !found {
+			t.Errorf("no registration target for %q", key)
+			continue
+		}
+		if browser.Firefox {
+			t.Errorf("%q must use the Chromium manifest shape", key)
+		}
+	}
+
+	// Each fork must resolve somewhere distinct, or one would clobber another.
+	seen := map[string]string{}
+	for _, browser := range Browsers() {
+		location := browser.RegistryKey
+		if location == "" {
+			location = strings.Join(browser.ManifestDir, "/")
+		}
+		if previous, clash := seen[location]; clash {
+			t.Errorf("%q and %q both register at %q", previous, browser.Key, location)
+		}
+		seen[location] = browser.Key
+	}
+}
+
+func TestBraveIsNotUnderChromesDirectory(t *testing.T) {
+	for _, browser := range Browsers() {
+		if browser.Key != "brave" {
+			continue
+		}
+		location := browser.RegistryKey + strings.Join(browser.ManifestDir, "/")
+		if !strings.Contains(strings.ToLower(location), "brave") {
+			t.Fatalf("the Brave target does not point at a Brave directory: %q", location)
+		}
+		return
+	}
+	t.Fatal("no Brave target on this platform")
+}
