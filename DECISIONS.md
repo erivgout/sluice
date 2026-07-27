@@ -152,3 +152,32 @@ each. Newest last.
 - **The queue UI landed in M3 rather than M5.** PLAN §6 puts it in M5, but
   progress reporting is an M3 deliverable and there was nowhere to show it.
   Open-folder and retry-after-mux remain M5.
+
+## M4 — Native host
+
+- **A clean EOF on stdin does not cancel work in flight.** MV3 evicts a service
+  worker after roughly thirty seconds idle, so a long remux routinely outlives
+  the worker that started it. Killing a nearly-finished mux because the browser
+  went to sleep would discard the whole download for nothing. An explicit
+  `cancel` message still cancels, and so does a corrupt frame.
+- **`reg.exe` rather than `golang.org/x/sys/windows/registry`.** Keeps the host
+  dependency-free and cross-compiling to a single static binary with no build
+  tags. It is invoked with an argv slice — never a shell — so arguments cannot
+  be reinterpreted.
+- **Chromium targets are skipped without `--chrome-id`.** An unpacked
+  extension's id is not knowable ahead of time, and a manifest with an empty
+  `allowed_origins` installs successfully and then silently never works. Failing
+  loudly with instructions beats a registration that looks fine.
+- **Browsers that are not installed are skipped, not failed.** Registering for a
+  browser the user does not have is not an error, and a blanket failure would
+  hide the registrations that did succeed.
+- **`Sanitize` returns the resolved path and callers must use it.** Resolving
+  symlinks can change the path; writing to the unresolved one would defeat the
+  check that was just performed. There is a test for the symlinked-parent
+  escape, which is the case every other check passes.
+- **A failed mux keeps its staged inputs and deletes its partial output.** The
+  inputs are expensive to re-download and useful for diagnosis; a truncated
+  output looks like a finished download that will not play.
+- **`FirefoxExtensionID` is asserted against `wxt.config.ts` in a test.** If the
+  two drift, Firefox simply never launches the host, with no error anywhere the
+  user would think to look.

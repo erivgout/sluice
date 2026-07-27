@@ -128,13 +128,33 @@ clone builds without running it.
 
 ## Installing the native host
 
-Not yet implemented — milestone 4. It will be `sluice-host install`, with
-`uninstall` alongside it, covering Chrome and Firefox on Linux, macOS and
-Windows. The protocol it speaks is specified in
+The companion binary does the remuxing. Build it, then register it:
+
+```bash
+cd native-host && go build -o sluice-host .
+```
+
+```bash
+./sluice-host install --chrome-id <your-extension-id>
+```
+
+Find the extension id at `chrome://extensions` with Developer mode on. Firefox
+needs no id — it is matched by the extension's own gecko id. Chromium browsers
+are **skipped without `--chrome-id`**, because a manifest with no allowed origins
+installs cleanly and then never works, which is a worse outcome than not
+installing it.
+
+`./sluice-host uninstall` removes every registration. `./sluice-host probe`
+reports whether ffmpeg can be found and where output is allowed to go. If ffmpeg
+is somewhere unusual, set `SLUICE_FFMPEG` to its full path.
+
+The host will only write inside your Downloads directory. Paths are rejected if
+they are relative, contain `..`, or resolve — through symlinks — to anywhere
+outside that allow-list. The wire protocol is specified in
 [docs/protocol.md](docs/protocol.md).
 
 Without the host the extension still works in a degraded mode: progressive files
-download directly, and single-track fMP4 HLS is concatenated in-browser.
+download directly, and single-track fMP4 or MP4 HLS is concatenated in-browser.
 Anything needing a real mux shows an actionable "install the companion app"
 message rather than producing a broken file.
 
