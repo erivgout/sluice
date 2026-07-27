@@ -38,6 +38,7 @@ const BADGE_COLOR = '#14b2cd';
 const MAX_PENDING_REQUESTS = 512;
 
 export default defineBackground(() => {
+  console.info('[sluice] background starting');
   let registry = new MediaRegistry();
   const pendingHeaders = new Map<string, HeaderPair[]>();
   /**
@@ -134,6 +135,26 @@ export default defineBackground(() => {
 
   // --- Detection -----------------------------------------------------------
 
+  /**
+   * Chrome strips `Referer`, `Origin` and `Cookie` from what a webRequest
+   * listener sees unless it opts in with `extraHeaders`. Without this the
+   * request context captured at detection time is missing exactly the headers
+   * PLAN §5.2 calls the most common cause of "detection works, download fails".
+   *
+   * Firefox has no such concept and throws if the value is passed, so it is
+   * feature-detected off the enum Chrome exposes rather than branched on
+   * browser name.
+   */
+  const supportsExtraHeaders =
+    browser.webRequest.OnBeforeSendHeadersOptions?.EXTRA_HEADERS !== undefined;
+
+  const requestSpec: ('requestHeaders' | 'extraHeaders')[] = supportsExtraHeaders
+    ? ['requestHeaders', 'extraHeaders']
+    : ['requestHeaders'];
+  const responseSpec: ('responseHeaders' | 'extraHeaders')[] = supportsExtraHeaders
+    ? ['responseHeaders', 'extraHeaders']
+    : ['responseHeaders'];
+
   browser.webRequest.onBeforeSendHeaders.addListener(
     (details) => {
       if (details.tabId < 0) return;
@@ -144,7 +165,7 @@ export default defineBackground(() => {
       pendingHeaders.set(details.requestId, details.requestHeaders ?? []);
     },
     { urls: ['<all_urls>'] },
-    ['requestHeaders'],
+    requestSpec,
   );
 
   browser.webRequest.onHeadersReceived.addListener(
@@ -173,7 +194,7 @@ export default defineBackground(() => {
       });
     },
     { urls: ['<all_urls>'] },
-    ['responseHeaders'],
+    responseSpec,
   );
 
   // Requests that never reach onHeadersReceived must not strand their headers.
@@ -211,164 +232,197 @@ export default defineBackground(() => {
 
   // --- Messaging -----------------------------------------------------------
 
-  browser.runtime.onMessage.addListener(
-    (message: Request, sender): Promise<Response> | undefined => {
-      switch (message.type) {
-        case 'list-media':
-          return restored.then(() => ({
-            type: 'media-list' as const,
-            items: registry.list(message.tabId),
-          }));
+  /**
+   * Handles one request, or returns undefined when the message is not ours.
+   *
+   * Kept separate from the listener because the listener has to deal with
+   * Chrome's callback protocol, and mixing the two made it easy to get wrong —
+   * see the listener's comment.
+   */
+  function handleMessage(
+    message: Request,
+    sender: Parameters<Parameters<typeof browser.runtime.onMessage.addListener>[0]>[1],
+  ): Promise<Response> | undefined {
+    switch (message.type) {
+      case 'list-media':
+        return restored.then(() => ({
+          type: 'media-list' as const,
+          items: registry.list(message.tabId),
+        }));
 
-        case 'resolve-media':
-          return restored.then(async (): Promise<Response> => {
-            const cached = resolvedCache.get(message.id);
-            if (cached) return { type: 'media-resolved', item: cached };
+      case 'resolve-media':
+        return restored.then(async (): Promise<Response> => {
+          const cached = resolvedCache.get(message.id);
+          if (cached) return { type: 'media-resolved', item: cached };
 
-            const detected = registry.list(message.tabId).find((item) => item.id === message.id);
-            if (!detected) return { type: 'error', message: 'That media is no longer detected.' };
+          const detected = registry.list(message.tabId).find((item) => item.id === message.id);
+          if (!detected) return { type: 'error', message: 'That media is no longer detected.' };
 
-            try {
-              const item = await resolveMedia(detected, fetchManifest);
-              resolvedCache.set(message.id, item);
-              return { type: 'media-resolved', item };
-            } catch (error) {
-              return {
-                type: 'error',
-                message:
-                  error instanceof ResolveError
-                    ? error.message
-                    : `Could not read the manifest: ${String(error)}`,
-              };
-            }
-          });
-
-        case 'start-download':
-          return Promise.all([restored, jobsReady]).then(async (): Promise<Response> => {
-            const item = resolvedCache.get(message.id);
-            if (!item) return { type: 'error', message: 'Open the item before downloading it.' };
-            if (item.protection.protected) {
-              return { type: 'error', message: 'Protected content cannot be downloaded.' };
-            }
-
-            const chosen = item.variants.find((variant) => variant.id === message.variantId);
-            if (!chosen) return { type: 'error', message: 'That variant is no longer available.' };
-
-            try {
-              // An HLS master variant is 'lazy' until now; this is the second
-              // fetch of the two-stage flow in PLAN §5.3.
-              const resolved = await resolveVariant(item, chosen, fetchManifest);
-              const withSegments: ResolvedItem = {
-                ...item,
-                variants: item.variants.map((variant) =>
-                  variant.id === resolved.id ? resolved : variant,
-                ),
-              };
-              resolvedCache.set(message.id, withSegments);
-
-              const job = await jobs.start(jobFor(withSegments, resolved, Date.now()));
-              return { type: 'job-started', job };
-            } catch (error) {
-              return {
-                type: 'error',
-                message: error instanceof Error ? error.message : String(error),
-              };
-            }
-          });
-
-        case 'list-jobs':
-          return jobsReady.then(() => ({ type: 'job-list' as const, jobs: jobs.list() }));
-
-        case 'cancel-job':
-          return jobsReady.then(async (): Promise<Response> => {
-            await jobs.cancel(message.jobId);
-            return { type: 'job-list', jobs: jobs.list() };
-          });
-
-        case 'resume-job':
-          return jobsReady.then(async (): Promise<Response> => {
-            await jobs.resume(message.jobId);
-            return { type: 'job-list', jobs: jobs.list() };
-          });
-
-        case 'remove-job':
-          return jobsReady.then(async (): Promise<Response> => {
-            await jobs.remove(message.jobId);
-            return { type: 'job-list', jobs: jobs.list() };
-          });
-
-        case 'retry-delivery':
-          return jobsReady.then(async (): Promise<Response> => {
-            await jobs.retryDelivery(message.jobId);
-            return { type: 'job-list', jobs: jobs.list() };
-          });
-
-        case 'open-folder':
-          return jobsReady.then((): Response => {
-            const job = jobs.get(message.jobId);
-            const delivery = job?.delivery;
-            if (delivery?.kind === 'muxed') {
-              // showDefaultFolder is the only reveal that works for a file the
-              // host wrote, since the browser has no download entry for it.
-              browser.downloads.showDefaultFolder();
-              return { type: 'ack' };
-            }
-            if (delivery?.kind === 'saved') {
-              browser.downloads.show(delivery.downloadId);
-              return { type: 'ack' };
-            }
-            return { type: 'error', message: 'There is no saved file for that job yet.' };
-          });
-
-        case 'host-status':
-          return probeHost().then((status): Response => ({ type: 'host-status', status }));
-
-        case 'dom-media': {
-          const tabId = sender.tab?.id;
-          if (typeof tabId !== 'number') {
-            return Promise.resolve({ type: 'error', message: 'no tab for sender' });
+          try {
+            const item = await resolveMedia(detected, fetchManifest);
+            resolvedCache.set(message.id, item);
+            return { type: 'media-resolved', item };
+          } catch (error) {
+            return {
+              type: 'error',
+              message:
+                error instanceof ResolveError
+                  ? error.message
+                  : `Could not read the manifest: ${String(error)}`,
+            };
           }
-          return restored.then(async () => {
-            let changed = false;
-            for (const sighting of message.sightings) {
-              const url = normalizeUrl(sighting.url);
-              const classification = detect(
-                { url, contentType: sighting.contentType, contentLength: null },
-                registry.manifestUrls(tabId),
-              );
-              // A DOM `<video src>` is a media file by construction, so fall
-              // back to 'progressive' when the URL alone is not conclusive.
-              const { added } = registry.add(tabId, {
-                id: stableId(tabId, url),
-                kind: classification?.kind ?? 'progressive',
-                source: 'dom',
-                reason: classification?.reason ?? `<${sighting.tagName.toLowerCase()} src>`,
-                pageUrl: message.pageUrl,
-                url,
-                title: message.title,
-                contentType: sighting.contentType,
-                contentLength: null,
-                detectedAt: Date.now(),
-                requestContext: {
-                  referer: message.pageUrl,
-                  origin: originOf(message.pageUrl),
-                  userAgent: null,
-                  extraHeaders: {},
-                  cookieStoreId: null,
-                },
-              });
-              changed ||= added;
-            }
-            if (changed) await afterChange(tabId);
-            return { type: 'ack' as const };
-          });
-        }
+        });
 
-        default:
-          return undefined;
+      case 'start-download':
+        return Promise.all([restored, jobsReady]).then(async (): Promise<Response> => {
+          const item = resolvedCache.get(message.id);
+          if (!item) return { type: 'error', message: 'Open the item before downloading it.' };
+          if (item.protection.protected) {
+            return { type: 'error', message: 'Protected content cannot be downloaded.' };
+          }
+
+          const chosen = item.variants.find((variant) => variant.id === message.variantId);
+          if (!chosen) return { type: 'error', message: 'That variant is no longer available.' };
+
+          try {
+            // An HLS master variant is 'lazy' until now; this is the second
+            // fetch of the two-stage flow in PLAN §5.3.
+            const resolved = await resolveVariant(item, chosen, fetchManifest);
+            const withSegments: ResolvedItem = {
+              ...item,
+              variants: item.variants.map((variant) =>
+                variant.id === resolved.id ? resolved : variant,
+              ),
+            };
+            resolvedCache.set(message.id, withSegments);
+
+            const job = await jobs.start(jobFor(withSegments, resolved, Date.now()));
+            return { type: 'job-started', job };
+          } catch (error) {
+            return {
+              type: 'error',
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        });
+
+      case 'list-jobs':
+        return jobsReady.then(() => ({ type: 'job-list' as const, jobs: jobs.list() }));
+
+      case 'cancel-job':
+        return jobsReady.then(async (): Promise<Response> => {
+          await jobs.cancel(message.jobId);
+          return { type: 'job-list', jobs: jobs.list() };
+        });
+
+      case 'resume-job':
+        return jobsReady.then(async (): Promise<Response> => {
+          await jobs.resume(message.jobId);
+          return { type: 'job-list', jobs: jobs.list() };
+        });
+
+      case 'remove-job':
+        return jobsReady.then(async (): Promise<Response> => {
+          await jobs.remove(message.jobId);
+          return { type: 'job-list', jobs: jobs.list() };
+        });
+
+      case 'retry-delivery':
+        return jobsReady.then(async (): Promise<Response> => {
+          await jobs.retryDelivery(message.jobId);
+          return { type: 'job-list', jobs: jobs.list() };
+        });
+
+      case 'open-folder':
+        return jobsReady.then((): Response => {
+          const job = jobs.get(message.jobId);
+          const delivery = job?.delivery;
+          if (delivery?.kind === 'muxed') {
+            // showDefaultFolder is the only reveal that works for a file the
+            // host wrote, since the browser has no download entry for it.
+            browser.downloads.showDefaultFolder();
+            return { type: 'ack' };
+          }
+          if (delivery?.kind === 'saved') {
+            browser.downloads.show(delivery.downloadId);
+            return { type: 'ack' };
+          }
+          return { type: 'error', message: 'There is no saved file for that job yet.' };
+        });
+
+      case 'host-status':
+        return probeHost().then((status): Response => ({ type: 'host-status', status }));
+
+      case 'dom-media': {
+        const tabId = sender.tab?.id;
+        if (typeof tabId !== 'number') {
+          return Promise.resolve({ type: 'error', message: 'no tab for sender' });
+        }
+        return restored.then(async () => {
+          let changed = false;
+          for (const sighting of message.sightings) {
+            const url = normalizeUrl(sighting.url);
+            const classification = detect(
+              { url, contentType: sighting.contentType, contentLength: null },
+              registry.manifestUrls(tabId),
+            );
+            // A DOM `<video src>` is a media file by construction, so fall
+            // back to 'progressive' when the URL alone is not conclusive.
+            const { added } = registry.add(tabId, {
+              id: stableId(tabId, url),
+              kind: classification?.kind ?? 'progressive',
+              source: 'dom',
+              reason: classification?.reason ?? `<${sighting.tagName.toLowerCase()} src>`,
+              pageUrl: message.pageUrl,
+              url,
+              title: message.title,
+              contentType: sighting.contentType,
+              contentLength: null,
+              detectedAt: Date.now(),
+              requestContext: {
+                referer: message.pageUrl,
+                origin: originOf(message.pageUrl),
+                userAgent: null,
+                extraHeaders: {},
+                cookieStoreId: null,
+              },
+            });
+            changed ||= added;
+          }
+          if (changed) await afterChange(tabId);
+          return { type: 'ack' as const };
+        });
       }
-    },
-  );
+
+      default:
+        return undefined;
+    }
+  }
+
+  /**
+   * Chrome's `runtime.onMessage` does **not** understand a returned promise: it
+   * looks for a literal `true` to mean "a reply is coming later", and closes the
+   * channel otherwise. Returning a promise — which is what the
+   * `webextension-polyfill` style API accepts, and what this originally did —
+   * makes every `sendMessage` resolve to `undefined` on Chromium.
+   *
+   * WXT resolves `browser` to raw `chrome` when no polyfill is present, so this
+   * has to speak the callback protocol. Firefox accepts it too.
+   */
+  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const pending = handleMessage(message as Request, sender);
+    if (!pending) return undefined;
+
+    pending.then(sendResponse, (error: unknown) => {
+      console.error('[sluice] message handler failed', error);
+      sendResponse({
+        type: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      } satisfies Response);
+    });
+
+    return true;
+  });
 });
 
 /**
