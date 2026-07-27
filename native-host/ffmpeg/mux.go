@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,13 +102,35 @@ func BuildArgs(request MuxRequest) []string {
 
 	if request.Container == "mp4" {
 		// MPEG-TS carries AAC in ADTS framing, which MP4 cannot hold directly.
-		args = append(args, "-bsf:a", "aac_adtstoasc")
+		//
+		// Only MPEG-TS. On an input whose AAC is already in ASC form — every
+		// fMP4/CMAF stream — this filter is not a harmless no-op: ffmpeg aborts
+		// the mux with "Packet header is not contained in global extradata",
+		// leaving the staged video and audio behind as two separate files.
+		if hasMpegTSInput(request.Inputs) {
+			args = append(args, "-bsf:a", "aac_adtstoasc")
+		}
 		// Put the moov atom at the front so the result is seekable immediately.
 		args = append(args, "-movflags", "+faststart")
 	}
 
 	args = append(args, request.OutputPath)
 	return args
+}
+
+// hasMpegTSInput reports whether any input is an MPEG-TS file.
+//
+// The extension stages a track under an extension derived from its segment
+// format, so the name is the format: only an MPEG-TS track is ever staged as
+// .ts, and fragmented MP4 is staged as .mp4/.m4a.
+func hasMpegTSInput(inputs []Input) bool {
+	for _, input := range inputs {
+		switch strings.ToLower(filepath.Ext(input.Path)) {
+		case ".ts", ".m2ts", ".mts":
+			return true
+		}
+	}
+	return false
 }
 
 // Run executes a mux, reporting progress until it finishes.

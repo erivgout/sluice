@@ -8,6 +8,7 @@
  * it supplies the fetcher and the store, and owns `storage.local`.
  */
 import {
+  DownloadError,
   DownloadScheduler,
   classifyStatus,
   createJob,
@@ -23,6 +24,7 @@ import { SafeFilename } from './filename';
 import { fetchWithRequestContext } from './http';
 import type { FrameFetchRequest, FrameFetchResponse } from './messages';
 import { probeHost, runURLDownload } from './native';
+import { companionAudioVariant } from './resolve';
 import type { ResolvedItem } from './resolve';
 import { DEFAULT_SETTINGS, applyTemplate, loadSettings } from './settings';
 import type { Settings } from './settings';
@@ -60,14 +62,11 @@ type StoredJob = Job & {
 export function planTracks(item: ResolvedItem, variant: Variant): TrackPlan[] {
   const tracks: TrackPlan[] = [toTrack(variant)];
 
-  if (variant.contentType === 'video') {
-    // Best available audio: highest bandwidth, since audio tracks are small and
-    // the user did not ask to economise on them.
-    const audio = item.variants
-      .filter((candidate) => candidate.contentType === 'audio')
-      .toSorted((a, b) => (b.bandwidth ?? 0) - (a.bandwidth ?? 0))[0];
-    if (audio) tracks.push(toTrack(audio));
-  }
+  const audio = companionAudioVariant(item, variant);
+  // Still 'lazy' means its playlist was never fetched. Planning it anyway
+  // stages a zero-byte file, and ffmpeg refuses the whole mux over it — the
+  // user is left with the video and the audio as two separate downloads.
+  if (audio && Array.isArray(audio.segments)) tracks.push(toTrack(audio));
 
   return tracks;
 }
@@ -171,7 +170,7 @@ export async function fetchSegment(request: {
   }
 
   const fromPage = await fetchSegmentFromPage(request.url, request.context, headers);
-  if (fromPage !== null) return fromPage;
+  if ('bytes' in fromPage) return fromPage.bytes;
 
   const response = await fetchWithRequestContext(request.url, request.context, {
     headers,
@@ -179,17 +178,24 @@ export async function fetchSegment(request: {
   });
 
   const failure = classifyStatus(response.status);
-  if (failure) throw failure;
+  // On a CDN that signs every request, the background replay cannot succeed
+  // where the player frame was unavailable — reporting only the status hides
+  // the fact that the request that mattered was never made.
+  if (failure) throw alsoExplaining(failure, fromPage.unavailable);
 
   return new Uint8Array(await response.arrayBuffer());
 }
+
+type PageFetch = { bytes: Uint8Array<ArrayBuffer> } | { unavailable: string };
 
 async function fetchSegmentFromPage(
   url: string,
   context: RequestContext,
   headers: Record<string, string>,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (context.tabId === undefined || context.frameId === undefined) return null;
+): Promise<PageFetch> {
+  if (context.tabId === undefined || context.frameId === undefined) {
+    return { unavailable: 'this download is not attached to a page frame' };
+  }
 
   const request: FrameFetchRequest = {
     type: 'fetch-media-bytes',
@@ -201,16 +207,44 @@ async function fetchSegmentFromPage(
     response = (await browser.tabs.sendMessage(context.tabId, request, {
       frameId: context.frameId,
     })) as FrameFetchResponse;
-  } catch {
+  } catch (error) {
     // The frame may have navigated, or an older loaded build may not contain
     // the bridge. The existing request-context replay remains the fallback.
-    return null;
+    return { unavailable: describeBridgeFailure(error) };
   }
   if (typeof response?.error === 'string') {
     throw new Error(`Page media request failed: ${response.error}`);
   }
-  if (!response?.ok || typeof response.base64 !== 'string') return null;
-  return base64ToBytes(response.base64);
+  if (!response?.ok || typeof response.base64 !== 'string') {
+    return { unavailable: 'the player frame did not answer' };
+  }
+  return { bytes: base64ToBytes(response.base64) };
+}
+
+/**
+ * Reloading the extension orphans the content scripts already in a page: they
+ * keep running but can no longer be messaged. Nothing about that is obvious
+ * from the CDN's reply, so name it and say what fixes it.
+ */
+function describeBridgeFailure(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/receiving end does not exist|establish connection|context invalidated/i.test(raw)) {
+    return 'the page is not connected to Sluice — reload the page, then start the download again';
+  }
+  return raw.trim() === '' ? 'the player frame could not be reached' : raw;
+}
+
+/** Keeps an engine error's classification while adding what else went wrong. */
+function alsoExplaining(failure: DownloadError, detail: string): DownloadError {
+  return new DownloadError(
+    failure.code,
+    `${failure.message} Sent from the worker because ${detail}.`,
+    {
+      retryable: failure.retryable,
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+      cause: failure,
+    },
+  );
 }
 
 function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {

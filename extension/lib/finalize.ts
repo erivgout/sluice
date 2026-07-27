@@ -112,12 +112,22 @@ export function chooseStrategy(tracks: readonly TrackShape[], hostAvailable: boo
 
   if (track.format === 'fmp4') {
     // Fragmented MP4 segments, with their init segment, concatenate into a
-    // valid MP4 byte-for-byte. No remux required.
-    return {
-      kind: 'concat',
-      extension: track.contentType === 'audio' ? 'm4a' : 'mp4',
-      reason: 'Fragmented MP4 segments join into a playable file without remuxing.',
-    };
+    // valid MP4 byte-for-byte — but only a playable one. The fragments carry no
+    // index and the init segment's duration is zero, so the result plays from
+    // the start and cannot be seeked or scrubbed, and shows no length. ffmpeg
+    // writes a real moov, so remux whenever there is a host to do it with.
+    return hostAvailable
+      ? {
+          kind: 'mux',
+          container: 'mp4',
+          reason: 'Fragmented MP4 needs an index before it can be seeked.',
+        }
+      : {
+          kind: 'concat',
+          extension: track.contentType === 'audio' ? 'm4a' : 'mp4',
+          reason:
+            'Fragmented MP4 segments join into a playable file without remuxing, but it cannot be seeked until the companion app indexes it.',
+        };
   }
 
   if (track.format === 'mpegts') {

@@ -53,8 +53,12 @@ describe('per-segment signing', () => {
     expect(isPlaylistUrl('https://cdn.test/index.m3u8?quality=1080&token=one')).toBe(true);
     expect(isPlaylistUrl('https://cdn.test/index.m3u8?quality=1080')).toBe(true);
     expect(isPlaylistUrl('https://cdn.test/playlist?requestType=manifest&token=one')).toBe(true);
-    // A segment is signed through the segment path instead.
+    // A segment is signed through the segment path instead — including an init
+    // segment the service happens to sign as requestType=manifest.
     expect(isPlaylistUrl('https://cdn.test/a.mkv_1600_0007-2.m4s?token=one')).toBe(false);
+    expect(isPlaylistUrl('https://cdn.test/video_init-2.mp4?requestType=manifest&token=one')).toBe(
+      false,
+    );
     expect(isPlaylistUrl('nonsense')).toBe(false);
   });
 

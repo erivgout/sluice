@@ -104,13 +104,19 @@ export function describeSegment(url: string): SegmentDescriptor | null {
 export function isPlaylistUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return (
-      parsed.searchParams.get('requestType') === 'manifest' || /\.m3u8$/i.test(parsed.pathname)
-    );
+    if (/\.m3u8$/i.test(parsed.pathname)) return true;
+    // The path decides before the query does. An init segment is fetched with
+    // `requestType=manifest` on some services, and signing it as a playlist
+    // drops the `segmentPath` the CDN wants — a 400 on the first byte of media.
+    if (MEDIA_PATH.test(parsed.pathname)) return false;
+    return parsed.searchParams.get('requestType') === 'manifest';
   } catch {
     return false;
   }
 }
+
+/** Extensions that are media bytes rather than a playlist, however signed. */
+const MEDIA_PATH = /\.(?:m4s|mp4|m4a|m4v|ts|m2ts|mts|cmf[av]|aac|mp3|webm|vtt)$/i;
 
 /**
  * Unlike a segment, a playlist keeps `requestType=manifest` and carries no

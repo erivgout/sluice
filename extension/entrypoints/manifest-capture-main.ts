@@ -121,9 +121,9 @@ export default defineUnlistedScript(() => {
   };
 
   // Manifest requests count as well as segments: the player signs the master
-  // before it ever asks for media, so this is where the session id first
-  // appears, and a child playlist may have to be re-signed before playback
-  // reaches a segment.
+  // before it ever asks for media, so that is where the session id and the
+  // signing host first appear, and a child playlist may need re-signing before
+  // playback has reached a segment.
   const rememberSignedRequest = (value: string | URL | Request, init?: RequestInit) => {
     const url = typeof value === 'string' ? value : value instanceof URL ? value.href : value.url;
     try {
@@ -133,7 +133,14 @@ export default defineUnlistedScript(() => {
       signedOrigins.add(parsed.origin);
       const sessionId = parsed.searchParams.get('sessionId');
       if (sessionId) currentSessionId = sessionId;
-      const suppliedHeaders = value instanceof Request ? value.headers : init?.headers;
+      // Headers, unlike the session id, are taken only from segment requests:
+      // a manifest request can carry headers a media request must not repeat.
+      const suppliedHeaders =
+        requestType === 'segment'
+          ? value instanceof Request
+            ? value.headers
+            : init?.headers
+          : null;
       if (suppliedHeaders) {
         const captured = new Headers(suppliedHeaders);
         const replayable = new Headers();

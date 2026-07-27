@@ -137,6 +137,26 @@ func TestBuildArgsMp4Fixups(t *testing.T) {
 	}
 }
 
+func TestBuildArgsFragmentedMp4SkipsTheADTSFilter(t *testing.T) {
+	args := strings.Join(BuildArgs(MuxRequest{
+		Inputs: []Input{
+			{Path: "/tmp/staging/job-video-0.mp4", Kind: "video"},
+			{Path: "/tmp/staging/job-audio-0.m4a", Kind: "audio"},
+		},
+		OutputPath: "/out/final.mp4",
+		Container:  "mp4",
+	}), " ")
+
+	// fMP4 audio is already in ASC form. Filtering it fails the entire mux and
+	// leaves the user with a separate video file and audio file.
+	if strings.Contains(args, "aac_adtstoasc") {
+		t.Error("the ADTS-to-ASC filter must not be applied to fragmented MP4 input")
+	}
+	if !strings.Contains(args, "+faststart") {
+		t.Error("expected +faststart so the result is seekable immediately")
+	}
+}
+
 func TestBuildArgsMkvSkipsMp4Fixups(t *testing.T) {
 	args := strings.Join(BuildArgs(MuxRequest{
 		Inputs:     []Input{{Path: "/tmp/v.ts", Kind: "muxed"}},

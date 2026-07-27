@@ -313,6 +313,41 @@ describe('planTracks', () => {
     expect(tracks[1]?.trackId).toContain('a-high');
   });
 
+  // The download step resolves the audio the master links to this variant. If
+  // the plan picked a different one, its playlist was never fetched, it stages
+  // as an empty file, and ffmpeg refuses the mux — leaving the user with the
+  // video and audio side by side, which is the whole failure this guards.
+  it('pairs an HLS pick with the audio its variant group names', () => {
+    const video = planVariant('v', 'video', 2_400_000);
+    const linked = planVariant('a-linked', 'audio', 64_000);
+    const louder = { ...planVariant('a-other', 'audio', 192_000), segments: 'lazy' as const };
+    const tracks = planTracks(
+      {
+        ...item([video, louder, linked]),
+        kind: 'hls',
+        companionAudioByVariantId: { v: 'a-linked' },
+      },
+      video,
+    );
+
+    expect(tracks.map((track) => track.trackId)).toEqual(['video-v', 'audio-a-linked']);
+  });
+
+  it('never plans an audio track whose playlist was not resolved', () => {
+    const video = planVariant('v', 'video', 2_400_000);
+    const unresolved = { ...planVariant('a', 'audio', 128_000), segments: 'lazy' as const };
+    const tracks = planTracks(
+      {
+        ...item([video, unresolved]),
+        kind: 'hls',
+        companionAudioByVariantId: { v: 'a' },
+      },
+      video,
+    );
+
+    expect(tracks).toHaveLength(1);
+  });
+
   it('leaves a muxed pick as a single track', () => {
     const muxed = planVariant('m', 'muxed', 1_000_000);
     expect(planTracks(item([muxed, planVariant('a', 'audio', 128_000)]), muxed)).toHaveLength(1);

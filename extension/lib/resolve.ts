@@ -322,15 +322,30 @@ export async function resolveDownloadVariants(
   const primary = await resolveVariant(item, variant, fetchManifest);
   if (primary.contentType !== 'video') return [primary];
 
-  const linkedAudioId = item.companionAudioByVariantId?.[variant.id];
-  const audio =
-    linkedAudioId === undefined
-      ? item.kind === 'dash'
-        ? preferredAudioVariant(item.variants)
-        : undefined
-      : item.variants.find((candidate) => candidate.id === linkedAudioId);
+  const audio = companionAudioVariant(item, variant);
   if (!audio) return [primary];
   return [primary, await resolveVariant(item, audio, fetchManifest)];
+}
+
+/**
+ * The audio track a video variant has to be downloaded with, if any.
+ *
+ * One decision used in two places — here and when the job's tracks are planned.
+ * If those disagree, the job carries a track whose playlist was never fetched,
+ * which stages an empty file and fails the mux with the video and audio left
+ * side by side. A master with several audio groups (a sub and a dub, say) is
+ * exactly where a "best audio overall" guess picks the wrong one.
+ */
+export function companionAudioVariant(item: ResolvedItem, variant: Variant): Variant | undefined {
+  if (variant.contentType !== 'video') return undefined;
+
+  const linkedAudioId = item.companionAudioByVariantId?.[variant.id];
+  if (linkedAudioId !== undefined) {
+    return item.variants.find((candidate) => candidate.id === linkedAudioId);
+  }
+  // An HLS variant that names no audio group carries its own audio; a DASH
+  // Representation says nothing of the sort, so pair the best one available.
+  return item.kind === 'hls' ? undefined : preferredAudioVariant(item.variants);
 }
 
 function preferredAudioVariant(variants: readonly Variant[]): Variant | undefined {
