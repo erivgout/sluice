@@ -12,13 +12,26 @@
 import {
   describeSegment,
   encodeSocketTokenRequest,
+  isPlaylistUrl,
   parseSocketTokenAck,
   parseSocketTokenRequest,
+  withFreshManifestToken,
   withFreshSegmentToken,
 } from '@/lib/socket-token';
 import type { SocketTokenRequest } from '@/lib/socket-token';
 
 const pendingKey = (namespace: string, ackId: number) => `${namespace}:${ackId}`;
+
+const SEGMENT_ONLY_FIELDS = new Set(['variant', 'segIdx', 'track', 'segmentUrl']);
+
+const withoutSegmentFields = (
+  template: Record<string, unknown> | null,
+): Record<string, unknown> => {
+  if (!template) return {};
+  return Object.fromEntries(
+    Object.entries(template).filter(([name]) => !SEGMENT_ONLY_FIELDS.has(name)),
+  );
+};
 
 const needsSocketToken = (url: string): boolean => {
   if (describeSegment(url)) return true;
@@ -47,6 +60,8 @@ export default defineUnlistedScript(() => {
       timeout: ReturnType<typeof setTimeout>;
     }
   >();
+  /** Hosts this page signs its own media requests to. */
+  const signedOrigins = new Set<string>();
   let tokenSocket: WebSocket | null = null;
   let tokenNamespace = '';
   let segmentTokenTemplate: Record<string, unknown> | null = null;
@@ -105,11 +120,17 @@ export default defineUnlistedScript(() => {
     originalWebSocketSend.call(this, data);
   };
 
-  const rememberSignedSegment = (value: string | URL | Request, init?: RequestInit) => {
+  // Manifest requests count as well as segments: the player signs the master
+  // before it ever asks for media, so this is where the session id first
+  // appears, and a child playlist may have to be re-signed before playback
+  // reaches a segment.
+  const rememberSignedRequest = (value: string | URL | Request, init?: RequestInit) => {
     const url = typeof value === 'string' ? value : value instanceof URL ? value.href : value.url;
     try {
       const parsed = new URL(url);
-      if (parsed.searchParams.get('requestType') !== 'segment') return;
+      const requestType = parsed.searchParams.get('requestType');
+      if (requestType !== 'segment' && requestType !== 'manifest') return;
+      signedOrigins.add(parsed.origin);
       const sessionId = parsed.searchParams.get('sessionId');
       if (sessionId) currentSessionId = sessionId;
       const suppliedHeaders = value instanceof Request ? value.headers : init?.headers;
@@ -144,7 +165,24 @@ export default defineUnlistedScript(() => {
     });
   };
 
-  const authorizeSegment = async (url: string): Promise<string> => {
+  /**
+   * A playlist is re-signed only on a host this page has itself signed a
+   * request to, and only once a token session exists. An ordinary CDN's
+   * playlist must be replayed exactly as the page produced it — signing that
+   * would add query values the server never issued.
+   */
+  const requiresFreshToken = (url: string): boolean => {
+    if (needsSocketToken(url)) return true;
+    if (!isPlaylistUrl(url) || currentSessionId === null) return false;
+    if (manifestTokenTemplate === null && segmentTokenTemplate === null) return false;
+    try {
+      return signedOrigins.has(new URL(url).origin);
+    } catch {
+      return false;
+    }
+  };
+
+  const authorizeMedia = async (url: string): Promise<string> => {
     const parsed = new URL(url);
     const descriptor = describeSegment(parsed.toString());
     const videoId = segmentTokenTemplate?.videoId ?? manifestTokenTemplate?.videoId;
@@ -163,13 +201,17 @@ export default defineUnlistedScript(() => {
           segmentUrl: descriptor.pathname,
         }
       : {
-          ...manifestTokenTemplate,
+          // A player that only ever signed segments still carries the session
+          // fields a manifest token needs; its per-segment fields do not apply.
+          ...(manifestTokenTemplate ?? withoutSegmentFields(segmentTokenTemplate)),
           requestType: 'manifest',
           manifestUrl: parsed.pathname,
           videoId,
         };
     const token = await requestToken(tokenNamespace, payload);
-    return withFreshSegmentToken(parsed.toString(), token, currentSessionId);
+    return isPlaylistUrl(parsed.toString())
+      ? withFreshManifestToken(parsed.toString(), token, currentSessionId)
+      : withFreshSegmentToken(parsed.toString(), token, currentSessionId);
   };
 
   const publish = (url: string, text: string) => {
@@ -196,7 +238,7 @@ export default defineUnlistedScript(() => {
 
   const originalFetch = window.fetch;
   window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
-    rememberSignedSegment(args[0], args[1]);
+    rememberSignedRequest(args[0], args[1]);
     const response = await originalFetch.apply(this, args);
     inspectResponse(response);
     return response;
@@ -239,7 +281,8 @@ export default defineUnlistedScript(() => {
     }
     for (const [name, value] of currentPlayerHeaders) headers.set(name, value);
 
-    void (needsSocketToken(data.url) ? authorizeSegment(data.url) : Promise.resolve(data.url))
+    const resigned = requiresFreshToken(data.url);
+    void (resigned ? authorizeMedia(data.url) : Promise.resolve(data.url))
       .then((url) =>
         originalFetch(url, {
           credentials: 'include',
@@ -257,7 +300,9 @@ export default defineUnlistedScript(() => {
             status: response.status,
             bytes,
             ...(!response.ok
-              ? { error: `The freshly signed page request returned HTTP ${response.status}.` }
+              ? {
+                  error: `The ${resigned ? 'freshly signed ' : ''}page request returned HTTP ${response.status}.`,
+                }
               : {}),
           },
           '*',
@@ -296,7 +341,7 @@ export default defineUnlistedScript(() => {
     username?: string | null,
     password?: string | null,
   ): void {
-    rememberSignedSegment(url);
+    rememberSignedRequest(url);
     this.addEventListener(
       'load',
       () => {

@@ -92,6 +92,38 @@ export function describeSegment(url: string): SegmentDescriptor | null {
   }
 }
 
+/**
+ * True for a playlist request, however the service spells it.
+ *
+ * On a service that signs each request, replaying a playlist URL — from the
+ * original frame or from the worker — returns 403 even while the response it
+ * produced is still playing, so a playlist needs the same re-signing a segment
+ * does. Whether the token is already on the URL says nothing: some players add
+ * it themselves to the plain URL the master lists.
+ */
+export function isPlaylistUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.searchParams.get('requestType') === 'manifest' || /\.m3u8$/i.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Unlike a segment, a playlist keeps `requestType=manifest` and carries no
+ * `segmentPath` — the values the master already puts on its child URLs.
+ */
+export function withFreshManifestToken(url: string, token: string, sessionId: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set('token', token);
+  parsed.searchParams.set('requestType', 'manifest');
+  parsed.searchParams.set('sessionId', sessionId);
+  return parsed.toString();
+}
+
 export function withFreshSegmentToken(url: string, token: string, sessionId: string): string {
   const parsed = new URL(url);
   parsed.searchParams.set('token', token);

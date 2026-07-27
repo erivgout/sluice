@@ -17,6 +17,7 @@ import {
   detect,
   isSegmentRequest,
   isYouTubeWatchUrl,
+  mediaIdentityUrl,
   normalizeUrl,
   stableId,
 } from '@/lib/detect';
@@ -31,8 +32,9 @@ import { chooseStrategy } from '@/lib/finalize';
 import { probeHost } from '@/lib/native';
 import { loadSettings } from '@/lib/settings';
 import { fetchWithRequestContext, setTransientCookieHeaderLookup } from '@/lib/http';
+import { childPlaylistUrls } from '@/lib/hls-group';
 import { findCapturedManifest, manifestCacheKey } from '@/lib/manifest-cache';
-import type { Request, Response } from '@/lib/messages';
+import type { FrameFetchRequest, FrameFetchResponse, Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
 import { MemorySegmentStore, OpfsSegmentStore } from '@sluice/engine';
 import type { SegmentStore } from '@sluice/engine';
@@ -79,6 +81,8 @@ export default defineBackground(() => {
    * with the tab, so it cannot outlive the page it describes.
    */
   const resolvedCache = new Map<string, ResolvedItem>();
+  /** Child media playlists already represented by a parent HLS master card. */
+  const childManifestIdentities = new Map<number, Set<string>>();
 
   /**
    * OPFS where available. The memory fallback keeps the extension functional in
@@ -161,6 +165,73 @@ export default defineBackground(() => {
     for (const key of segmentCookieHeaders.keys()) {
       if (key.startsWith(`${tabId}:`)) segmentCookieHeaders.delete(key);
     }
+    childManifestIdentities.delete(tabId);
+  }
+
+  function rememberChildManifestUrls(
+    tabId: number,
+    parentUrl: string,
+    urls: Iterable<string>,
+  ): boolean {
+    let children = childManifestIdentities.get(tabId);
+    if (!children) {
+      children = new Set();
+      childManifestIdentities.set(tabId, children);
+    }
+    const parentIdentity = mediaIdentityUrl(parentUrl);
+    for (const url of urls) {
+      const identity = mediaIdentityUrl(url);
+      if (identity !== parentIdentity) children.add(identity);
+    }
+
+    const removed = registry.removeWhere(
+      tabId,
+      (item) =>
+        item.kind === 'hls' &&
+        mediaIdentityUrl(item.url) !== parentIdentity &&
+        children.has(mediaIdentityUrl(item.url)),
+    );
+    for (const item of removed) resolvedCache.delete(item.id);
+    return removed.length > 0;
+  }
+
+  function rememberChildrenFromManifest(tabId: number, url: string, text: string): boolean {
+    try {
+      const children = childPlaylistUrls(text, url);
+      return children.length > 0 && rememberChildManifestUrls(tabId, url, children);
+    } catch {
+      return false;
+    }
+  }
+
+  function rememberChildrenFromResolved(tabId: number, item: ResolvedItem): boolean {
+    if (item.kind !== 'hls') return false;
+    return rememberChildManifestUrls(
+      tabId,
+      item.manifestUrl,
+      item.variants.flatMap((variant) => (variant.url === null ? [] : [variant.url])),
+    );
+  }
+
+  /**
+   * Network events can report a child playlist before the MAIN-world observer
+   * has forwarded its master body. Resolve the HLS candidates when the popup
+   * asks for its list, then return only the user-facing roots.
+   */
+  async function collapseHlsChildren(tabId: number): Promise<boolean> {
+    let changed = false;
+    const candidates = registry.list(tabId).filter((item) => item.kind === 'hls');
+    for (const candidate of candidates) {
+      if (!registry.list(tabId).some((item) => item.id === candidate.id)) continue;
+      try {
+        const text = await fetchManifest(candidate.url, candidate.requestContext);
+        changed = rememberChildrenFromManifest(tabId, candidate.url, text) || changed;
+      } catch {
+        // A standalone or expired child remains usable as its own card. A
+        // later successful master resolution can still group it.
+      }
+    }
+    return changed;
   }
 
   async function enrichDetectedMedia(tabId: number): Promise<void> {
@@ -253,8 +324,9 @@ export default defineBackground(() => {
           const context: RequestContext = {
             ...captured,
             referer: captured.referer ?? fallbackPageUrl,
-            origin:
-              captured.origin ?? (fallbackPageUrl === null ? null : originOf(fallbackPageUrl)),
+            // Absence is meaningful: do not add Origin to a request that did
+            // not originally carry it.
+            origin: captured.origin,
           };
           if (segmentRequestContexts.size >= MAX_SEGMENT_REQUEST_CONTEXTS) {
             const oldest = segmentRequestContexts.keys().next();
@@ -267,6 +339,9 @@ export default defineBackground(() => {
           if (cookie) {
             segmentCookieHeaders.set(segmentRequestContextKey(details.tabId, details.url), cookie);
           }
+        }
+        if (childManifestIdentities.get(details.tabId)?.has(mediaIdentityUrl(details.url))) {
+          return;
         }
         const added = ingest(
           {
@@ -342,10 +417,13 @@ export default defineBackground(() => {
   ): Promise<Response> | undefined {
     switch (message.type) {
       case 'list-media':
-        return restored.then(() => ({
-          type: 'media-list' as const,
-          items: registry.list(message.tabId),
-        }));
+        return restored.then(async () => {
+          if (await collapseHlsChildren(message.tabId)) await afterChange(message.tabId);
+          return {
+            type: 'media-list' as const,
+            items: registry.list(message.tabId),
+          };
+        });
 
       case 'resolve-media':
         return restored.then(async (): Promise<Response> => {
@@ -358,6 +436,9 @@ export default defineBackground(() => {
           try {
             const item = await resolveMedia(detected, fetchManifest);
             resolvedCache.set(message.id, item);
+            if (rememberChildrenFromResolved(message.tabId, item)) {
+              await afterChange(message.tabId);
+            }
             return { type: 'media-resolved', item };
           } catch (error) {
             return {
@@ -515,7 +596,7 @@ export default defineBackground(() => {
               detectedAt: Date.now(),
               requestContext: {
                 referer: url,
-                origin: originOf(url),
+                origin: null,
                 userAgent: message.userAgent,
                 extraHeaders: {},
                 cookieStoreId: null,
@@ -580,13 +661,12 @@ export default defineBackground(() => {
         ) {
           return Promise.resolve({ type: 'ack' });
         }
-        return restored.then(() => {
+        return restored.then(async () => {
           const url = normalizeUrl(message.url);
-          if (capturedManifests.size >= MAX_CAPTURED_MANIFESTS) {
-            const oldest = capturedManifests.keys().next();
-            if (!oldest.done) capturedManifests.delete(oldest.value);
+          cacheManifestText(tabId, url, message.text);
+          if (rememberChildrenFromManifest(tabId, url, message.text)) {
+            await afterChange(tabId);
           }
-          capturedManifests.set(manifestCacheKey(tabId, url), message.text);
           return { type: 'ack' as const };
         });
       }
@@ -620,7 +700,7 @@ export default defineBackground(() => {
               detectedAt: Date.now(),
               requestContext: {
                 referer: message.pageUrl,
-                origin: originOf(message.pageUrl),
+                origin: null,
                 userAgent: pageMetadata.get(tabId)?.userAgent ?? null,
                 extraHeaders: {},
                 cookieStoreId: null,
@@ -688,26 +768,68 @@ async function fetchManifest(url: string, context: RequestContext): Promise<stri
     const captured = findCapturedManifest(capturedManifests, context.tabId, url);
     if (captured !== undefined) return captured;
   }
+  let pageFailure: string | null = null;
   if (context.tabId !== undefined && context.frameId !== undefined) {
+    const request: FrameFetchRequest = {
+      type: 'fetch-media-bytes',
+      url,
+      headers: context.extraHeaders,
+    };
     try {
-      const fromFrame = (await browser.tabs.sendMessage(
-        context.tabId,
-        { type: 'fetch-manifest-text', url },
-        { frameId: context.frameId },
-      )) as { ok: boolean; status?: number; text?: string };
-      if (fromFrame.ok && typeof fromFrame.text === 'string') return fromFrame.text;
-    } catch {
+      const fromFrame = (await browser.tabs.sendMessage(context.tabId, request, {
+        frameId: context.frameId,
+      })) as FrameFetchResponse;
+      if (fromFrame.ok && typeof fromFrame.base64 === 'string') {
+        const text = new TextDecoder().decode(base64ToBytes(fromFrame.base64));
+        if (context.tabId !== undefined) cacheManifestText(context.tabId, url, text);
+        return text;
+      }
+      pageFailure =
+        fromFrame.error ??
+        (fromFrame.status > 0 ? `page request returned HTTP ${fromFrame.status}` : null);
+    } catch (error) {
       // The frame may have navigated or closed. The background replay below
       // remains useful for ordinary CDNs and resumable jobs.
+      pageFailure = error instanceof Error ? error.message : String(error);
     }
   }
 
-  const response = await fetchWithRequestContext(url, context);
+  let response: Awaited<ReturnType<typeof fetchWithRequestContext>>;
+  try {
+    response = await fetchWithRequestContext(url, context);
+  } catch (error) {
+    const backgroundFailure = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      [pageFailure, `background request failed: ${backgroundFailure}`].filter(Boolean).join('; '),
+      { cause: error },
+    );
+  }
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} from ${new URL(url).host}`);
+    const backgroundFailure = `background request returned HTTP ${response.status} from ${new URL(url).host}`;
+    throw new Error([pageFailure, backgroundFailure].filter(Boolean).join('; '));
   }
-  return response.text();
+  const text = await response.text();
+  if (context.tabId !== undefined) cacheManifestText(context.tabId, url, text);
+  return text;
+}
+
+function cacheManifestText(tabId: number, url: string, text: string): void {
+  if (text.length > MAX_CAPTURED_MANIFEST_CHARS) return;
+  if (capturedManifests.size >= MAX_CAPTURED_MANIFESTS) {
+    const oldest = capturedManifests.keys().next();
+    if (!oldest.done) capturedManifests.delete(oldest.value);
+  }
+  capturedManifests.set(manifestCacheKey(tabId, normalizeUrl(url)), text);
+}
+
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }
 
 function requestContextForVariant(
@@ -738,14 +860,6 @@ function segmentRequestContextKey(tabId: number, url: string): string {
  */
 function firefoxDocumentUrl(details: object): string | null {
   return (details as { documentUrl?: string | null }).documentUrl ?? null;
-}
-
-function originOf(url: string): string | null {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
 }
 
 async function cookieContextFor(

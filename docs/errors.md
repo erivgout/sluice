@@ -10,15 +10,15 @@ remux failed.
 
 ## Detection and parsing
 
-| Condition                      | Shown as                                       | Cause and remedy                                                                                                                              |
-| ------------------------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Manifest declares DRM          | Protected content — not supported, plus scheme | The manifest carries `ContentProtection`, a PSSH box, `SAMPLE-AES`, or a non-identity `KEYFORMAT`. Terminal by design — there is no override. |
-| `AES-128` with identity key    | Protected content — not supported              | Deliberate over-refusal, see [architecture.md](architecture.md). Terminal.                                                                    |
-| No `EXT-X-ENDLIST`             | Live stream, unsupported in v1                 | Live capture is a v1 non-goal ([FUTURE.md](../FUTURE.md)).                                                                                    |
-| `type="dynamic"` MPD           | Live stream, unsupported in v1                 | As above.                                                                                                                                     |
-| Multi-period MPD               | Warning: only the first period will download   | v1 reads Period 0. The download will be shorter than the presentation.                                                                        |
-| Manifest fetch returns 401/403 | The server refused the request                 | The page's `Referer` could not be replayed — see the known gap below.                                                                         |
-| Manifest does not parse        | The specific parser error                      | Usually not HLS/DASH at all. A genuine parser bug is worth an issue with the manifest attached.                                               |
+| Condition                      | Shown as                                                 | Cause and remedy                                                                                                                              |
+| ------------------------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manifest declares DRM          | Protected content — not supported, plus scheme           | The manifest carries `ContentProtection`, a PSSH box, `SAMPLE-AES`, or a non-identity `KEYFORMAT`. Terminal by design — there is no override. |
+| `AES-128` with identity key    | Protected content — not supported                        | Deliberate over-refusal, see [architecture.md](architecture.md). Terminal.                                                                    |
+| No `EXT-X-ENDLIST`             | Live stream, unsupported in v1                           | Live capture is a v1 non-goal ([FUTURE.md](../FUTURE.md)).                                                                                    |
+| `type="dynamic"` MPD           | Live stream, unsupported in v1                           | As above.                                                                                                                                     |
+| Multi-period MPD               | Warning: only the first period will download             | v1 reads Period 0. The download will be shorter than the presentation.                                                                        |
+| Manifest fetch returns 401/403 | Names the failing video/audio playlist, status, and host | The page-context request and background replay were both refused. Refresh expired media URLs, then retry.                                     |
+| Manifest does not parse        | The specific parser error                                | Usually not HLS/DASH at all. A genuine parser bug is worth an issue with the manifest attached.                                               |
 
 ## Downloading (`packages/engine`)
 
@@ -62,6 +62,12 @@ with a short-lived `declarativeNetRequest` session rule scoped to the exact
 manifest or segment URL. Cookies come from the browser cookie jar, while custom
 auth headers such as `Authorization` and `X-*-Token` are replayed from the
 captured player request.
+
+An absent header is preserved as absent. In particular, Sluice does not invent
+an `Origin` from the page URL: ordinary GET requests frequently omit it, and a
+strict CDN may reject a synthetic value. Child HLS playlists are first fetched
+inside the original player frame so its normal referrer, cookie partition, and
+network identity remain intact; the background replay is the fallback.
 
 For embedded players, Sluice also resolves Chromium's top-level cookie partition
 and reads its cookie values only while starting the request; those values are

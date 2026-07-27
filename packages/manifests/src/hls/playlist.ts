@@ -38,6 +38,8 @@ export type HlsMasterPlaylist = {
   kind: 'master';
   variants: Variant[];
   renditions: HlsRendition[];
+  /** EXT-X-STREAM-INF variant id -> its declared AUDIO group id. */
+  audioGroupByVariantId: Record<string, string>;
   protection: ProtectionStatus;
   warnings: string[];
 };
@@ -162,6 +164,7 @@ function parseMaster(lines: readonly Line[], playlistUrl: string): HlsMasterPlay
     kind: 'master',
     variants,
     renditions,
+    audioGroupByVariantId: Object.fromEntries(audioGroupOf),
     protection: inspectProtection(evidence),
     warnings,
   };

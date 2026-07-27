@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   describeSegment,
   encodeSocketTokenRequest,
+  isPlaylistUrl,
   parseSocketTokenAck,
   parseSocketTokenRequest,
+  withFreshManifestToken,
   withFreshSegmentToken,
 } from './socket-token';
 
@@ -45,6 +47,27 @@ describe('per-segment signing', () => {
       track: 2,
       pathname: '/video/file.mkv_1600_0007-2.m4s',
     });
+  });
+
+  it('recognises a playlist request whether or not it already carries a token', () => {
+    expect(isPlaylistUrl('https://cdn.test/index.m3u8?quality=1080&token=one')).toBe(true);
+    expect(isPlaylistUrl('https://cdn.test/index.m3u8?quality=1080')).toBe(true);
+    expect(isPlaylistUrl('https://cdn.test/playlist?requestType=manifest&token=one')).toBe(true);
+    // A segment is signed through the segment path instead.
+    expect(isPlaylistUrl('https://cdn.test/a.mkv_1600_0007-2.m4s?token=one')).toBe(false);
+    expect(isPlaylistUrl('nonsense')).toBe(false);
+  });
+
+  it('re-signs a playlist without turning it into a segment request', () => {
+    expect(
+      withFreshManifestToken(
+        'https://cdn.test/index.m3u8?quality=1080&token=stale&sessionId=old&requestType=manifest',
+        'fresh',
+        'session',
+      ),
+    ).toBe(
+      'https://cdn.test/index.m3u8?quality=1080&token=fresh&sessionId=session&requestType=manifest',
+    );
   });
 
   it('replaces stale signing values with the fresh token and current path', () => {

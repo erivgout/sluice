@@ -201,3 +201,27 @@ describe.skipIf(!HAS_CORPUS)('detection pipeline over real HTTP', () => {
     expect([403, 404]).toContain(response.status);
   });
 });
+
+describe('request-context fidelity', () => {
+  it('does not invent an Origin header when the player sent none', () => {
+    const registry = new MediaRegistry();
+    ingest(
+      {
+        url: 'https://cdn.example.invalid/master.m3u8',
+        requestHeaders: [{ name: 'Referer', value: 'https://watch.example.invalid/episode' }],
+        responseHeaders: [{ name: 'Content-Type', value: 'application/vnd.apple.mpegurl' }],
+      },
+      registry,
+      {
+        tabId: TAB,
+        now: 0,
+        pageUrlFallback: 'https://watch.example.invalid/episode',
+      },
+    );
+
+    expect(registry.list(TAB)[0]?.requestContext).toMatchObject({
+      referer: 'https://watch.example.invalid/episode',
+      origin: null,
+    });
+  });
+});

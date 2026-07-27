@@ -244,6 +244,38 @@ segment.m4s
     expect(required.every((variant) => Array.isArray(variant.segments))).toBe(true);
     expect(required[1]?.url).toBe('https://cdn.invalid/audio/en.m3u8');
   });
+
+  it('uses the audio rendition linked to the selected variant group', async () => {
+    const groupedMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="main",NAME="Main",DEFAULT=YES,URI="audio/main.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="commentary",NAME="Commentary",DEFAULT=YES,URI="audio/commentary.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480,AUDIO="main"
+video/main.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=854x480,AUDIO="commentary"
+video/commentary.m3u8
+`;
+    const item = await resolveMedia(
+      detected('https://cdn.invalid/master.m3u8', 'hls'),
+      async () => groupedMaster,
+    );
+
+    const required = await resolveDownloadVariants(item, item.variants[1]!, async () => media);
+    expect(required[1]?.url).toBe('https://cdn.invalid/audio/commentary.m3u8');
+  });
+
+  it('reports the failing track and underlying HTTP status', async () => {
+    const item = await resolveMedia(
+      detected('https://cdn.invalid/master.m3u8', 'hls'),
+      async () => master,
+    );
+
+    await expect(
+      resolveDownloadVariants(item, item.variants[0]!, async (url) => {
+        if (url.includes('/video/')) return media;
+        throw new Error('HTTP 403 from cdn.invalid');
+      }),
+    ).rejects.toThrow('Could not fetch the companion audio playlist: HTTP 403 from cdn.invalid');
+  });
 });
 
 /** Builds a bare Variant; only the fields sortVariants reads matter here. */

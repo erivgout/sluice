@@ -39,6 +39,8 @@ export type ResolvedItem = MediaItem & {
     provider: 'youtube';
     url: string;
   };
+  /** HLS video variant id -> the default audio rendition in the same group. */
+  companionAudioByVariantId?: Record<string, string>;
 };
 
 export class ResolveError extends Error {
@@ -112,12 +114,27 @@ function resolveHls(item: DetectedMedia, text: string): ResolvedItem {
 
   if (parsed.kind === 'master') {
     const audio = audioRenditionVariants(parsed.renditions);
-    return base(item, {
-      variants: [...parsed.variants, ...audio],
+    const preferredAudioByGroup = new Map<string, string>();
+    for (const entry of audio) {
+      if (entry.groupId !== null && !preferredAudioByGroup.has(entry.groupId)) {
+        preferredAudioByGroup.set(entry.groupId, entry.variant.id);
+      }
+    }
+    const companionAudioByVariantId = Object.fromEntries(
+      Object.entries(parsed.audioGroupByVariantId).flatMap(([variantId, groupId]) => {
+        const audioId = preferredAudioByGroup.get(groupId);
+        return audioId === undefined ? [] : [[variantId, audioId]];
+      }),
+    );
+    const resolved = base(item, {
+      variants: [...parsed.variants, ...audio.map((entry) => entry.variant)],
       protection: parsed.protection,
       warnings: parsed.warnings,
       unsupported: parsed.variants.length === 0,
     });
+    return Object.keys(companionAudioByVariantId).length === 0
+      ? resolved
+      : { ...resolved, companionAudioByVariantId };
   }
 
   // A media playlist fetched directly is a single variant that is already
@@ -147,7 +164,9 @@ function resolveHls(item: DetectedMedia, text: string): ResolvedItem {
   });
 }
 
-function audioRenditionVariants(renditions: readonly HlsRendition[]): Variant[] {
+function audioRenditionVariants(
+  renditions: readonly HlsRendition[],
+): { variant: Variant; groupId: string | null }[] {
   return renditions
     .filter(
       (
@@ -161,17 +180,20 @@ function audioRenditionVariants(renditions: readonly HlsRendition[]): Variant[] 
         Number(b.isDefault) - Number(a.isDefault) || Number(b.autoselect) - Number(a.autoselect),
     )
     .map((rendition, index) => ({
-      id: `audio-${index}`,
-      url: rendition.uri,
-      contentType: 'audio' as const,
-      codec: null,
-      width: null,
-      height: null,
-      bandwidth: null,
-      durationSec: null,
-      estimatedBytes: null,
-      segments: 'lazy' as const,
-      initSegment: null,
+      groupId: rendition.groupId,
+      variant: {
+        id: `audio-${index}`,
+        url: rendition.uri,
+        contentType: 'audio' as const,
+        codec: null,
+        width: null,
+        height: null,
+        bandwidth: null,
+        durationSec: null,
+        estimatedBytes: null,
+        segments: 'lazy' as const,
+        initSegment: null,
+      },
     }));
 }
 
@@ -260,7 +282,14 @@ export async function resolveVariant(
   try {
     text = await fetchManifest(variant.url, item.requestContext);
   } catch (error) {
-    throw new ResolveError('Could not fetch the media playlist for that variant.', error);
+    const detail = error instanceof Error ? error.message : String(error);
+    const label =
+      variant.contentType === 'audio'
+        ? 'companion audio'
+        : variant.height === null
+          ? variant.contentType
+          : `${variant.height}p ${variant.contentType}`;
+    throw new ResolveError(`Could not fetch the ${label} playlist: ${detail}`, error);
   }
 
   const parsed = parseHlsPlaylist(text, variant.url);
@@ -293,7 +322,13 @@ export async function resolveDownloadVariants(
   const primary = await resolveVariant(item, variant, fetchManifest);
   if (primary.contentType !== 'video') return [primary];
 
-  const audio = preferredAudioVariant(item.variants);
+  const linkedAudioId = item.companionAudioByVariantId?.[variant.id];
+  const audio =
+    linkedAudioId === undefined
+      ? item.kind === 'dash'
+        ? preferredAudioVariant(item.variants)
+        : undefined
+      : item.variants.find((candidate) => candidate.id === linkedAudioId);
   if (!audio) return [primary];
   return [primary, await resolveVariant(item, audio, fetchManifest)];
 }

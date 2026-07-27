@@ -97,7 +97,10 @@ export function toDetectedMedia(
   const requestContext = {
     ...capturedContext,
     referer: capturedContext.referer ?? fallbackPageUrl,
-    origin: capturedContext.origin ?? (fallbackPageUrl === null ? null : originOf(fallbackPageUrl)),
+    // Origin is not interchangeable with the page's origin. Browsers commonly
+    // omit it on GET requests, and some CDNs reject a request when an Origin is
+    // added that the player did not send. Replay only what was observed.
+    origin: capturedContext.origin,
   };
 
   return {
@@ -113,14 +116,6 @@ export function toDetectedMedia(
     detectedAt: options.now,
     requestContext,
   };
-}
-
-function originOf(url: string): string | null {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
 }
 
 /**

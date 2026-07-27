@@ -119,6 +119,21 @@ export class MediaRegistry {
     this.#byTab.delete(tabId);
   }
 
+  /** Removes entries related to a resolved parent manifest. */
+  removeWhere(tabId: number, predicate: (item: DetectedMedia) => boolean): DetectedMedia[] {
+    const tab = this.#byTab.get(tabId);
+    if (!tab) return [];
+
+    const removed: DetectedMedia[] = [];
+    for (const [key, item] of tab) {
+      if (!predicate(item)) continue;
+      tab.delete(key);
+      removed.push(item);
+    }
+    if (tab.size === 0) this.#byTab.delete(tabId);
+    return removed;
+  }
+
   /** Tabs that currently hold at least one entry. */
   tabs(): number[] {
     return [...this.#byTab.keys()];

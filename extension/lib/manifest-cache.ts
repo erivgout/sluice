@@ -1,6 +1,6 @@
 // Copyright (C) 2026 the sluice authors.
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { normalizeUrl } from './detect';
+import { mediaIdentityUrl, normalizeUrl } from './detect';
 
 export function manifestCacheKey(tabId: number, url: string): string {
   return `${tabId}:${url}`;
@@ -10,8 +10,13 @@ export function manifestCacheKey(tabId: number, url: string): string {
  * Finds a response cloned from the page's successful manifest request.
  *
  * Signed HLS URLs often rotate only token/session query parameters. Exact URLs
- * remain the safest match, but a same-tab, same-origin, same-path response is
- * also the same rendition and avoids repeating a single-use request.
+ * remain the safest match, but a same-tab response whose media identity matches
+ * is the same playlist and avoids repeating a single-use request.
+ *
+ * Identity, not path: services that select a rendition with a query parameter
+ * (`index.m3u8?quality=1080`) give every quality the same path, and answering a
+ * 1080p request with the 480p body the player happened to fetch would silently
+ * download the wrong video.
  */
 export function findCapturedManifest(
   manifests: ReadonlyMap<string, string>,
@@ -22,23 +27,12 @@ export function findCapturedManifest(
   const exact = manifests.get(manifestCacheKey(tabId, normalized));
   if (exact !== undefined) return exact;
 
-  const wantedPath = manifestPathKey(normalized);
-  if (wantedPath === null) return undefined;
-
+  const wanted = mediaIdentityUrl(normalized);
   const prefix = `${tabId}:`;
   let captured: string | undefined;
   for (const [key, text] of manifests) {
     if (!key.startsWith(prefix)) continue;
-    if (manifestPathKey(key.slice(prefix.length)) === wantedPath) captured = text;
+    if (mediaIdentityUrl(key.slice(prefix.length)) === wanted) captured = text;
   }
   return captured;
-}
-
-function manifestPathKey(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return null;
-  }
 }

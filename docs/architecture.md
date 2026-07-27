@@ -137,11 +137,13 @@ repository, including in tests and fixtures.
 
 ### Request context is a first-class input
 
-Many CDNs 403 a segment request that lacks the original `Referer`, `Origin`, or a
-bearer/token header. Capturing that context at detection time — and replaying it
-on every segment fetch — is the difference between "detection works, download
-fails" and a working tool. It is captured into `RequestContext`, stored with the
-registry entry, and threaded through the engine.
+Many CDNs 403 a segment request that lacks an original `Referer`, `Origin`, or a
+bearer/token header. Capturing that context at detection time — and replaying
+only the headers the player actually sent — is the difference between "detection
+works, download fails" and a working tool. It is captured into `RequestContext`,
+stored with the registry entry, and threaded through the engine. HLS child
+playlists and segments first use a MAIN-world bridge in the original player
+frame, then fall back to an exact-URL background replay.
 
 Cookie values are deliberately **not** captured or persisted. For ordinary
 requests the browser attaches them itself. For an embedded Chromium player,

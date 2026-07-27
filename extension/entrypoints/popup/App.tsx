@@ -92,6 +92,12 @@ export function App() {
     if (response?.type === 'job-list') setJobs(response.jobs);
   }, []);
 
+  const refreshMedia = useCallback(async () => {
+    if (tabId === null) return;
+    const response = await send({ type: 'list-media', tabId });
+    if (response?.type === 'media-list') setMedia({ status: 'ready', items: response.items });
+  }, [tabId]);
+
   // Poll only while something is actually moving, or while the queue is on
   // screen. The popup is short-lived, so this costs nothing once jobs settle.
   const active = jobs.some((job) => job.state === 'running' || job.state === 'queued');
@@ -125,7 +131,13 @@ export function App() {
       </header>
 
       {tab === 'media' ? (
-        <MediaView state={media} tabId={tabId} onStarted={refreshJobs} onSwitch={setTab} />
+        <MediaView
+          state={media}
+          tabId={tabId}
+          onMediaChanged={refreshMedia}
+          onStarted={refreshJobs}
+          onSwitch={setTab}
+        />
       ) : (
         <DownloadsView jobs={jobs} onChanged={refreshJobs} />
       )}
@@ -169,11 +181,13 @@ function Centered({ children }: { children: ComponentChildren }) {
 function MediaView({
   state,
   tabId,
+  onMediaChanged,
   onStarted,
   onSwitch,
 }: {
   state: MediaState;
   tabId: number | null;
+  onMediaChanged: () => Promise<void>;
   onStarted: () => Promise<void>;
   onSwitch: (tab: Tab) => void;
 }) {
@@ -206,6 +220,7 @@ function MediaView({
           key={item.id}
           item={item}
           tabId={tabId}
+          onMediaChanged={onMediaChanged}
           onStarted={onStarted}
           onSwitch={onSwitch}
         />
@@ -223,11 +238,13 @@ type RowState =
 function MediaRow({
   item,
   tabId,
+  onMediaChanged,
   onStarted,
   onSwitch,
 }: {
   item: DetectedMedia;
   tabId: number | null;
+  onMediaChanged: () => Promise<void>;
   onStarted: () => Promise<void>;
   onSwitch: (tab: Tab) => void;
 }) {
@@ -250,15 +267,17 @@ function MediaRow({
     setRow({ status: 'loading' });
     void (async () => {
       const response = await send({ type: 'resolve-media', tabId, id: item.id });
-      if (response?.type === 'media-resolved') setRow({ status: 'resolved', item: response.item });
-      else {
+      if (response?.type === 'media-resolved') {
+        setRow({ status: 'resolved', item: response.item });
+        await onMediaChanged();
+      } else {
         setRow({
           status: 'error',
           message: response?.type === 'error' ? response.message : 'No reply from the worker.',
         });
       }
     })();
-  }, [row.status, tabId, item.id]);
+  }, [row.status, tabId, item.id, onMediaChanged]);
 
   const download = useCallback(
     async (variant: Variant, confirmedWithoutHost = false) => {

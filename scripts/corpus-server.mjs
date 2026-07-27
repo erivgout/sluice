@@ -98,15 +98,20 @@ code{background:#222;padding:.1rem .3rem;border-radius:3px}li{margin:.4rem 0}</s
 const log = document.getElementById('log');
 const note = (text) => { const li = document.createElement('li'); li.textContent = text; log.append(li); };
 
-// HLS and DASH manifests, fetched the way a player fetches them.
-for (const [label, url] of [
-  ['HLS master playlist', '/hls-multi/master.m3u8'],
-  ['DASH manifest', '/dash/manifest.mpd'],
-]) {
-  fetch(url)
-    .then((r) => note(label + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') ?? '')))
-    .catch((e) => note(label + ': FAILED ' + e));
-}
+// Fetch a master and one child the way an adaptive player does. The child is
+// part of the master's video and must not become a fourth popup card.
+fetch('/hls-multi/master.m3u8')
+  .then(async (response) => {
+    note('HLS master playlist: HTTP ' + response.status + ' ' + (response.headers.get('content-type') ?? ''));
+    await response.text();
+    return fetch('/hls-multi/stream_0.m3u8');
+  })
+  .then((response) => note('HLS child playlist: HTTP ' + response.status))
+  .catch((error) => note('HLS playlist: FAILED ' + error));
+
+fetch('/dash/manifest.mpd')
+  .then((response) => note('DASH manifest: HTTP ' + response.status + ' ' + (response.headers.get('content-type') ?? '')))
+  .catch((error) => note('DASH manifest: FAILED ' + error));
 note('Progressive MP4: requested by the <video> element below');
 </script>`;
 

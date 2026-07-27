@@ -28,6 +28,19 @@ describe('findCapturedManifest', () => {
     ).toBe('current');
   });
 
+  it('does not answer one rendition with another selected by query parameter', () => {
+    const manifests = new Map([
+      [manifestCacheKey(7, 'https://cdn.test/index.m3u8?quality=480&token=played'), '480p'],
+    ]);
+
+    expect(
+      findCapturedManifest(manifests, 7, 'https://cdn.test/index.m3u8?quality=1080&token=next'),
+    ).toBeUndefined();
+    expect(
+      findCapturedManifest(manifests, 7, 'https://cdn.test/index.m3u8?quality=480&token=next'),
+    ).toBe('480p');
+  });
+
   it('does not cross tab, origin, or rendition path boundaries', () => {
     const manifests = new Map([
       [manifestCacheKey(8, 'https://cdn.test/video.m3u8?token=same-path'), 'other-tab'],

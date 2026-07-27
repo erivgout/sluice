@@ -69,6 +69,7 @@ describe('master playlists', () => {
 
     // Separate audio means two downloads that have to be muxed.
     expect(playlist.variants.map((variant) => variant.contentType)).toEqual(['video', 'video']);
+    expect(playlist.audioGroupByVariantId).toEqual({ v0: 'aud', v1: 'aud' });
   });
 
   it('keeps variants muxed when the audio group has no URI of its own', () => {

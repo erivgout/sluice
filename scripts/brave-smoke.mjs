@@ -253,8 +253,8 @@ async function main() {
           pageSession,
           `Array.from(document.querySelectorAll('#log li')).map((item) => item.textContent)`,
         ),
-      (items) => Array.isArray(items) && items.length === 3,
-      'the progressive, HLS, and DASH corpus requests',
+      (items) => Array.isArray(items) && items.length === 4,
+      'the progressive, HLS child, and DASH corpus requests',
     );
     assert(
       pageLog.some((line) => line.includes('application/vnd.apple.mpegurl')),
@@ -280,19 +280,19 @@ async function main() {
     const initialRegistry = await waitFor(
       registry,
       (value) =>
-        value?.items?.length === 3 &&
+        value?.items?.length === 4 &&
         value.items.every(
           (item) =>
             item.title === 'Sluice Browser Test Video' &&
             item.thumbnailUrl?.endsWith('/poster.svg'),
         ),
-      'three detected media entries with page metadata',
+      'four raw media requests with page metadata',
     );
     assert(
       initialRegistry.items
         .map((item) => item.kind)
         .toSorted()
-        .join(',') === 'dash,hls,progressive',
+        .join(',') === 'dash,hls,hls,progressive',
       `Unexpected detected kinds: ${initialRegistry.items.map((item) => item.kind).join(', ')}`,
     );
 
@@ -308,7 +308,7 @@ async function main() {
     const expandedRegistry = await waitFor(
       registry,
       (value) =>
-        value?.items?.length === 4 &&
+        value?.items?.length === 5 &&
         value.items.some((item) => item.url.endsWith('/hls-fmp4/index.m3u8?protected=1')),
       'fMP4 detection',
     );
@@ -317,7 +317,7 @@ async function main() {
       workerSession,
       `chrome.action.getBadgeText({ tabId: ${JSON.stringify(tabId)} })`,
     );
-    assert(badge === '4', `Expected badge 4, received ${JSON.stringify(badge)}`);
+    assert(badge === '5', `Expected raw badge 5, received ${JSON.stringify(badge)}`);
 
     const createTab = async (path) =>
       evaluate(
@@ -401,6 +401,14 @@ async function main() {
     for (const expected of ['FILE', 'HLS', 'DASH', 'Sluice Browser Test Video', '127.0.0.1']) {
       assert(popupText.includes(expected), `Popup is missing ${expected}`);
     }
+    const groupedBadge = await evaluate(
+      workerSession,
+      `chrome.action.getBadgeText({ tabId: ${JSON.stringify(tabId)} })`,
+    );
+    assert(
+      groupedBadge === '4',
+      `Expected grouped badge 4 after opening the popup, received ${JSON.stringify(groupedBadge)}`,
+    );
     const thumbnailCount = await evaluate(
       popupSession,
       `Array.from(document.querySelectorAll('img')).filter(

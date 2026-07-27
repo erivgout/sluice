@@ -125,6 +125,26 @@ describe('MediaRegistry', () => {
     expect(registry.count(2)).toBe(1);
   });
 
+  it('removes child manifests after their master playlist is known', () => {
+    const registry = new MediaRegistry();
+    registry.add(1, media('https://api.example.invalid/master.m3u8'));
+    registry.add(1, media('https://us.example.invalid/video.m3u8'));
+    registry.add(1, media('https://eu.example.invalid/audio.m3u8'));
+    registry.add(1, media('https://other.example.invalid/unrelated.m3u8'));
+
+    const children = new Set([
+      'https://us.example.invalid/video.m3u8',
+      'https://eu.example.invalid/audio.m3u8',
+    ]);
+    const removed = registry.removeWhere(1, (item) => children.has(item.url));
+
+    expect(removed.map((item) => item.url)).toEqual([...children]);
+    expect(registry.list(1).map((item) => item.url)).toEqual([
+      'https://api.example.invalid/master.m3u8',
+      'https://other.example.invalid/unrelated.m3u8',
+    ]);
+  });
+
   it('exposes only manifest URLs for the sibling filter', () => {
     const registry = new MediaRegistry();
     registry.add(1, media(A, { kind: 'hls' }));
