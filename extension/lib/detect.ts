@@ -66,10 +66,13 @@ const PROGRESSIVE_EXTENSIONS = new Set([
 const SEGMENT_EXTENSIONS = new Set(['.ts', '.m4s', '.cmfv', '.cmfa', '.cmft']);
 
 /**
- * Header names worth replaying on segment fetches. Straight from PLAN §5.2 —
- * missing these is the most common cause of "detection works, download 403s".
+ * Header names worth replaying on manifest and segment fetches. This includes
+ * credentials plus the browser/client hints commonly used by hotlink and bot
+ * checks. Cookie is deliberately excluded: the browser attaches it from its
+ * cookie jar and we never persist cookie values in the media registry.
  */
-export const AUTH_HEADER_PATTERN = /^(authorization|x-.*token.*|x-.*auth.*|x-api-key)$/i;
+export const AUTH_HEADER_PATTERN =
+  /^(authorization|accept|accept-language|range|sec-fetch-(dest|mode|site|user)|sec-ch-ua(?:-.*)?|x-requested-with|x-.*token.*|x-.*auth.*|x-api-key)$/i;
 
 /** Lowercased path of a URL, or `null` if it will not parse. */
 function pathOf(url: string): string | null {
@@ -153,6 +156,13 @@ export function isSiblingOfKnownManifest(
  */
 export function classifyResponse(facts: ResponseFacts): Classification | null {
   const extension = extensionOf(facts.url);
+  const contentType = normalizeContentType(facts.contentType);
+
+  // A manifest-looking URL that actually returned an HTML page is normally a
+  // login screen, redirect landing page, or anti-bot response—not playable HLS.
+  if (contentType === 'text/html' && (extension === '.m3u8' || extension === '.mpd')) {
+    return null;
+  }
 
   if (extension === '.m3u8') {
     return { kind: 'hls', reason: 'URL path ends in .m3u8' };
@@ -160,8 +170,6 @@ export function classifyResponse(facts: ResponseFacts): Classification | null {
   if (extension === '.mpd') {
     return { kind: 'dash', reason: 'URL path ends in .mpd' };
   }
-
-  const contentType = normalizeContentType(facts.contentType);
 
   if (contentType !== null && HLS_CONTENT_TYPES.has(contentType)) {
     return { kind: 'hls', reason: `Content-Type ${contentType}` };
@@ -227,7 +235,12 @@ export type HeaderPair = { name: string; value?: string | undefined };
  */
 export function captureRequestContext(
   headers: readonly HeaderPair[],
-  options: { cookieStoreId?: string | null } = {},
+  options: {
+    tabId?: number;
+    frameId?: number;
+    cookieStoreId?: string | null;
+    cookiePartitionKey?: RequestContext['cookiePartitionKey'];
+  } = {},
 ): RequestContext {
   let referer: string | null = null;
   let origin: string | null = null;
@@ -257,13 +270,19 @@ export function captureRequestContext(
     }
   }
 
-  return {
+  const result: RequestContext = {
+    ...(options.tabId === undefined ? {} : { tabId: options.tabId }),
+    ...(options.frameId === undefined ? {} : { frameId: options.frameId }),
     referer,
     origin,
     userAgent,
     extraHeaders,
     cookieStoreId: options.cookieStoreId ?? null,
   };
+  if (options.cookiePartitionKey !== undefined) {
+    result.cookiePartitionKey = options.cookiePartitionKey;
+  }
+  return result;
 }
 
 /** Non-cryptographic FNV-1a. Used only for stable, collision-tolerant ids. */
@@ -289,6 +308,41 @@ export function normalizeUrl(url: string): string {
     return parsed.toString();
   } catch {
     return url;
+  }
+}
+
+/**
+ * Stable identity for a detected media resource.
+ *
+ * Players commonly rotate these authorization values on every request. They
+ * make the URL fetchable, but they do not identify a different video or
+ * playlist and must not create duplicate popup cards.
+ */
+export function mediaIdentityUrl(url: string): string {
+  try {
+    const parsed = new URL(normalizeUrl(url));
+    const volatile = new Set(['token', 'sessionid', 'requesttype', 'segmentpath']);
+    const namesToDelete: string[] = [];
+    parsed.searchParams.forEach((_value, name) => {
+      if (volatile.has(name.toLowerCase())) namesToDelete.push(name);
+    });
+    for (const name of namesToDelete) parsed.searchParams.delete(name);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+export function isYouTubeWatchUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, '');
+    return (
+      (host === 'youtube.com' && parsed.pathname === '/watch' && parsed.searchParams.has('v')) ||
+      host === 'youtu.be'
+    );
+  } catch {
+    return false;
   }
 }
 

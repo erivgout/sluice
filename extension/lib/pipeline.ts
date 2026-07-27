@@ -8,10 +8,11 @@
  * decide. Splitting them is what lets the M1 acceptance criteria be proven
  * against real traffic in a test instead of by clicking around a browser.
  */
-import { captureRequestContext, detect, normalizeUrl, stableId } from './detect';
+import { captureRequestContext, detect, mediaIdentityUrl, normalizeUrl, stableId } from './detect';
 import type { HeaderPair } from './detect';
 import type { MediaRegistry } from './registry';
 import type { DetectedMedia } from './types';
+import type { RequestContext } from '@sluice/manifests';
 
 export type ObservedResponse = {
   url: string;
@@ -21,11 +22,13 @@ export type ObservedResponse = {
 
 export type IngestOptions = {
   tabId: number;
+  frameId?: number;
   /** Epoch milliseconds; injected so tests are deterministic. */
   now: number;
   /** Used when the request carried no `Referer`. */
   pageUrlFallback?: string | null;
   cookieStoreId?: string | null;
+  cookiePartitionKey?: RequestContext['cookiePartitionKey'];
 };
 
 /** Case-insensitive header lookup. */
@@ -84,12 +87,21 @@ export function toDetectedMedia(
   if (classification === null) return null;
 
   const url = normalizeUrl(observed.url);
-  const requestContext = captureRequestContext(observed.requestHeaders, {
+  const capturedContext = captureRequestContext(observed.requestHeaders, {
+    tabId: options.tabId,
+    ...(options.frameId === undefined ? {} : { frameId: options.frameId }),
     cookieStoreId: options.cookieStoreId ?? null,
+    cookiePartitionKey: options.cookiePartitionKey,
   });
+  const fallbackPageUrl = options.pageUrlFallback ?? null;
+  const requestContext = {
+    ...capturedContext,
+    referer: capturedContext.referer ?? fallbackPageUrl,
+    origin: capturedContext.origin ?? (fallbackPageUrl === null ? null : originOf(fallbackPageUrl)),
+  };
 
   return {
-    id: stableId(options.tabId, url),
+    id: stableId(options.tabId, mediaIdentityUrl(url)),
     kind: classification.kind,
     source: 'network',
     reason: classification.reason,
@@ -101,6 +113,14 @@ export function toDetectedMedia(
     detectedAt: options.now,
     requestContext,
   };
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
 }
 
 /**

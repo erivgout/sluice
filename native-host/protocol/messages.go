@@ -13,6 +13,8 @@ const (
 	CodePathRejected  = "PATH_REJECTED"
 	CodeInputMissing  = "INPUT_MISSING"
 	CodeCancelled     = "CANCELLED"
+	CodeYtDlpMissing  = "YTDLP_MISSING"
+	CodeYtDlpExit     = "YTDLP_EXIT"
 )
 
 // Envelope is enough of any inbound message to dispatch on.
@@ -73,6 +75,24 @@ type Cancel struct {
 	JobID string `json:"jobId"`
 }
 
+type DownloadURL struct {
+	Type       string   `json:"type"`
+	JobID      string   `json:"jobId"`
+	URL        string   `json:"url"`
+	OutputPath string   `json:"outputPath"`
+	UserAgent  string   `json:"userAgent,omitempty"`
+	Cookies    []Cookie `json:"cookies,omitempty"`
+}
+
+type Cookie struct {
+	Domain         string  `json:"domain"`
+	Path           string  `json:"path"`
+	Name           string  `json:"name"`
+	Value          string  `json:"value"`
+	Secure         bool    `json:"secure"`
+	ExpirationDate float64 `json:"expirationDate,omitempty"`
+}
+
 // --- Host -> extension ---
 
 type FFmpegInfo struct {
@@ -89,6 +109,7 @@ type Ready struct {
 	Type        string     `json:"type"`
 	HostVersion string     `json:"hostVersion"`
 	FFmpeg      FFmpegInfo `json:"ffmpeg"`
+	YtDlp       FFmpegInfo `json:"ytDlp"`
 	// OutputRoots are the directories the host will accept writes into, so the
 	// extension can propose a valid path instead of guessing and being refused.
 	OutputRoots []string `json:"outputRoots,omitempty"`
@@ -116,8 +137,8 @@ type Error struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-func NewReady(hostVersion string, info FFmpegInfo, roots []string) Ready {
-	return Ready{Type: "ready", HostVersion: hostVersion, FFmpeg: info, OutputRoots: roots}
+func NewReady(hostVersion string, info, ytDlp FFmpegInfo, roots []string) Ready {
+	return Ready{Type: "ready", HostVersion: hostVersion, FFmpeg: info, YtDlp: ytDlp, OutputRoots: roots}
 }
 
 func NewError(jobID, code, message, detail string) Error {

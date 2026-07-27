@@ -24,6 +24,8 @@ export type DetectedMedia = {
   /** The manifest URL for hls/dash, or the media URL for progressive. */
   url: string;
   title: string | null;
+  /** Best-effort page/poster artwork for a recognizable popup row. */
+  thumbnailUrl?: string | null | undefined;
   contentType: string | null;
   contentLength: number | null;
   /** Epoch milliseconds. */

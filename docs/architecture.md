@@ -143,9 +143,12 @@ on every segment fetch — is the difference between "detection works, download
 fails" and a working tool. It is captured into `RequestContext`, stored with the
 registry entry, and threaded through the engine.
 
-Cookies are deliberately **not** captured. The browser attaches them to segment
-fetches itself, so copying them into extension storage would be redundant and
-would create a place for credentials to sit that does not need to exist.
+Cookie values are deliberately **not** captured or persisted. For ordinary
+requests the browser attaches them itself. For an embedded Chromium player,
+Sluice stores only the non-secret CHIPS partition key, looks up the matching
+ordinary and partitioned cookies when each request starts, and applies that
+ephemeral header to the exact manifest or segment URL. This preserves the
+player's cookie context without creating a credential store inside Sluice.
 
 ### Detection state is not a `MediaItem` _(M1)_
 

@@ -7,7 +7,7 @@
  * persistence and lifecycle events and drives this. Keeping it side-effect free
  * is what makes the dedup and eviction rules testable.
  */
-import { normalizeUrl } from './detect';
+import { mediaIdentityUrl, normalizeContentType } from './detect';
 import type { DetectedMedia, RegistrySnapshot } from './types';
 
 /**
@@ -27,7 +27,7 @@ export class MediaRegistry {
    * badge needs updating.
    */
   add(tabId: number, item: DetectedMedia): { added: boolean; item: DetectedMedia } {
-    const key = normalizeUrl(item.url);
+    const key = mediaIdentityUrl(item.url);
     let tab = this.#byTab.get(tabId);
     if (!tab) {
       tab = new Map();
@@ -41,7 +41,13 @@ export class MediaRegistry {
       // blanks, but never downgrade a populated field to null.
       const merged: DetectedMedia = {
         ...existing,
+        // Keep the newest fetchable URL and its request context while retaining
+        // human-facing metadata learned from earlier sightings.
+        url: item.url,
+        requestContext: item.requestContext,
+        detectedAt: item.detectedAt,
         title: existing.title ?? item.title,
+        thumbnailUrl: existing.thumbnailUrl ?? item.thumbnailUrl,
         contentType: existing.contentType ?? item.contentType,
         contentLength: existing.contentLength ?? item.contentLength,
       };
@@ -72,13 +78,40 @@ export class MediaRegistry {
   }
 
   /**
+   * Adds human-facing page metadata to every technical network detection.
+   * Top-frame titles may replace an iframe/player title; thumbnails only fill
+   * blanks because a video poster is usually more useful than a site logo.
+   */
+  enrichTab(
+    tabId: number,
+    metadata: { title: string | null; thumbnailUrl: string | null },
+    options: { preferTitle?: boolean } = {},
+  ): boolean {
+    const tab = this.#byTab.get(tabId);
+    if (!tab) return false;
+
+    let changed = false;
+    for (const [key, item] of tab) {
+      const title =
+        options.preferTitle && metadata.title !== null
+          ? metadata.title
+          : (item.title ?? metadata.title);
+      const thumbnailUrl = item.thumbnailUrl ?? metadata.thumbnailUrl;
+      if (title === item.title && thumbnailUrl === item.thumbnailUrl) continue;
+      tab.set(key, { ...item, title, thumbnailUrl });
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
    * Manifest URLs known for a tab, for the sibling-of-known-manifest segment
    * filter. Progressive entries are excluded: they are not manifests, and
    * treating one as a directory root would suppress every other file beside it.
    */
   manifestUrls(tabId: number): string[] {
     return this.list(tabId)
-      .filter((item) => item.kind !== 'progressive')
+      .filter((item) => item.kind === 'hls' || item.kind === 'dash')
       .map((item) => item.url);
   }
 
@@ -114,7 +147,11 @@ export class MediaRegistry {
     for (const [tabId, items] of Object.entries(snapshot)) {
       const numericTabId = Number(tabId);
       if (!Number.isInteger(numericTabId)) continue;
-      for (const item of items) registry.add(numericTabId, item);
+      for (const item of items) {
+        const staleHtmlManifest =
+          item.kind !== 'progressive' && normalizeContentType(item.contentType) === 'text/html';
+        if (!staleHtmlManifest) registry.add(numericTabId, item);
+      }
     }
     return registry;
   }

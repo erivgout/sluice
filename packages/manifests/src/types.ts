@@ -9,7 +9,7 @@
  * cross-cutting change — see PLAN §5.1.
  */
 
-export type MediaKind = 'progressive' | 'hls' | 'dash';
+export type MediaKind = 'progressive' | 'hls' | 'dash' | 'youtube';
 
 export type ContentType = 'video' | 'audio' | 'muxed';
 
@@ -67,6 +67,9 @@ export type ProtectionStatus =
  * detection time, because many CDNs 403 without it (PLAN §5.2).
  */
 export type RequestContext = {
+  /** Originating browser location used for a page-frame fetch when available. */
+  tabId?: number;
+  frameId?: number;
   referer: string | null;
   origin: string | null;
   userAgent: string | null;
@@ -74,6 +77,15 @@ export type RequestContext = {
   extraHeaders: Record<string, string>;
   /** Firefox container identity, so segment fetches use the same cookie jar. */
   cookieStoreId: string | null;
+  /**
+   * Chromium CHIPS key for a player embedded under another top-level site.
+   * Cookie values are looked up only when a request starts and are never stored
+   * in the registry or job.
+   */
+  cookiePartitionKey?: {
+    topLevelSite?: string | undefined;
+    hasCrossSiteAncestor?: boolean | undefined;
+  } | null;
 };
 
 export type MediaItem = {

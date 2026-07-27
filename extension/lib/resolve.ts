@@ -12,6 +12,7 @@ import {
   applyMediaPlaylist,
   parseHlsPlaylist,
   parseMpd,
+  type HlsRendition,
   type MediaItem,
   type ProtectionStatus,
   type RequestContext,
@@ -33,6 +34,10 @@ export type ResolvedItem = MediaItem & {
     url: string;
     contentType: string | null;
     expectedBytes: number | null;
+  };
+  externalDownload?: {
+    provider: 'youtube';
+    url: string;
   };
 };
 
@@ -56,15 +61,14 @@ export async function resolveMedia(
   fetchManifest: ManifestFetcher,
 ): Promise<ResolvedItem> {
   if (item.kind === 'progressive') return progressiveItem(item);
+  if (item.kind === 'youtube') return youtubeItem(item);
 
   let text: string;
   try {
     text = await fetchManifest(item.url, item.requestContext);
   } catch (error) {
-    throw new ResolveError(
-      `Could not fetch the manifest. The server may require the original page's cookies or headers.`,
-      error,
-    );
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ResolveError(`Could not fetch the manifest: ${detail}`, error);
   }
 
   try {
@@ -77,12 +81,39 @@ export async function resolveMedia(
   }
 }
 
+function youtubeItem(item: DetectedMedia): ResolvedItem {
+  return {
+    ...base(item, {
+      variants: [
+        {
+          id: 'best',
+          url: null,
+          contentType: 'muxed',
+          codec: null,
+          width: null,
+          height: null,
+          bandwidth: null,
+          durationSec: null,
+          estimatedBytes: null,
+          segments: [],
+          initSegment: null,
+        },
+      ],
+      protection: { protected: false },
+      warnings: ['Download only videos you own or have permission to save.'],
+      unsupported: false,
+    }),
+    externalDownload: { provider: 'youtube', url: item.url },
+  };
+}
+
 function resolveHls(item: DetectedMedia, text: string): ResolvedItem {
   const parsed = parseHlsPlaylist(text, item.url);
 
   if (parsed.kind === 'master') {
+    const audio = audioRenditionVariants(parsed.renditions);
     return base(item, {
-      variants: parsed.variants,
+      variants: [...parsed.variants, ...audio],
       protection: parsed.protection,
       warnings: parsed.warnings,
       unsupported: parsed.variants.length === 0,
@@ -114,6 +145,34 @@ function resolveHls(item: DetectedMedia, text: string): ResolvedItem {
     warnings: parsed.warnings,
     unsupported: parsed.live || parsed.segments.length === 0,
   });
+}
+
+function audioRenditionVariants(renditions: readonly HlsRendition[]): Variant[] {
+  return renditions
+    .filter(
+      (
+        rendition,
+      ): rendition is HlsRendition & {
+        uri: string;
+      } => rendition.type === 'AUDIO' && rendition.uri !== null,
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.isDefault) - Number(a.isDefault) || Number(b.autoselect) - Number(a.autoselect),
+    )
+    .map((rendition, index) => ({
+      id: `audio-${index}`,
+      url: rendition.uri,
+      contentType: 'audio' as const,
+      codec: null,
+      width: null,
+      height: null,
+      bandwidth: null,
+      durationSec: null,
+      estimatedBytes: null,
+      segments: 'lazy' as const,
+      initSegment: null,
+    }));
 }
 
 function resolveDash(item: DetectedMedia, text: string): ResolvedItem {
@@ -221,6 +280,31 @@ export async function resolveVariant(
 }
 
 /**
+ * Resolves every rendition required for one user-facing selection.
+ *
+ * HLS and DASH can expose video and audio separately. The popup still offers a
+ * single quality choice, while the job receives both tracks for the mux step.
+ */
+export async function resolveDownloadVariants(
+  item: ResolvedItem,
+  variant: Variant,
+  fetchManifest: ManifestFetcher,
+): Promise<Variant[]> {
+  const primary = await resolveVariant(item, variant, fetchManifest);
+  if (primary.contentType !== 'video') return [primary];
+
+  const audio = preferredAudioVariant(item.variants);
+  if (!audio) return [primary];
+  return [primary, await resolveVariant(item, audio, fetchManifest)];
+}
+
+function preferredAudioVariant(variants: readonly Variant[]): Variant | undefined {
+  return variants
+    .filter((candidate) => candidate.contentType === 'audio')
+    .toSorted((a, b) => (b.bandwidth ?? 0) - (a.bandwidth ?? 0))[0];
+}
+
+/**
  * Orders variants for display: video by height then bandwidth (best first),
  * then muxed, then audio-only. The list is what the user picks from, so the
  * thing they most likely want belongs at the top.
@@ -235,9 +319,17 @@ export function sortVariants(variants: readonly Variant[]): Variant[] {
   });
 }
 
+/** Hides companion audio tracks when they are already bundled into video picks. */
+export function displayVariants(variants: readonly Variant[]): Variant[] {
+  const sorted = sortVariants(variants);
+  const audiovisual = sorted.filter((variant) => variant.contentType !== 'audio');
+  return audiovisual.length > 0 ? audiovisual : sorted;
+}
+
 /** `1920x1080` / `1080p` / a codec, whichever is most informative. */
 export function describeVariant(variant: Variant): string {
   if (variant.height !== null) return `${variant.height}p`;
   if (variant.contentType === 'audio') return 'Audio';
-  return variant.codec ?? 'Unknown';
+  if (variant.codec) return variant.codec;
+  return variant.contentType === 'muxed' ? 'Original' : 'Video';
 }

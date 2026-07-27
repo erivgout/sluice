@@ -22,8 +22,21 @@ export default defineContentScript({
 
   main() {
     const reported = new Set<string>();
+    let reportedMetadata = '';
 
     const scan = () => {
+      const metadata = pageMetadata();
+      const metadataKey = JSON.stringify(metadata);
+      if (metadataKey !== reportedMetadata) {
+        reportedMetadata = metadataKey;
+        const metadataMessage: Request = {
+          type: 'page-metadata',
+          pageUrl: location.href,
+          ...metadata,
+        };
+        void browser.runtime.sendMessage(metadataMessage).catch(() => undefined);
+      }
+
       const sightings = collectSightings().filter((sighting) => {
         if (reported.has(sighting.url)) return false;
         reported.add(sighting.url);
@@ -51,7 +64,34 @@ export default defineContentScript({
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,
-      attributeFilter: ['src'],
+      attributes: true,
+      attributeFilter: ['src', 'poster', 'content'],
+    });
+
+    browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (
+        typeof message !== 'object' ||
+        message === null ||
+        (message as { type?: unknown }).type !== 'fetch-manifest-text'
+      ) {
+        return undefined;
+      }
+      const rawUrl = (message as { url?: unknown }).url;
+      if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) {
+        sendResponse({ ok: false, status: 0 });
+        return undefined;
+      }
+
+      void fetch(rawUrl, { credentials: 'include', redirect: 'follow' })
+        .then(async (response) => {
+          sendResponse({
+            ok: response.ok,
+            status: response.status,
+            ...(response.ok ? { text: await response.text() } : {}),
+          });
+        })
+        .catch(() => sendResponse({ ok: false, status: 0 }));
+      return true;
     });
   },
 });
@@ -92,4 +132,33 @@ function pageTitle(): string | null {
   if (og) return og;
   const title = document.title.trim();
   return title === '' ? null : title;
+}
+
+function pageMetadata(): {
+  title: string | null;
+  thumbnailUrl: string | null;
+  userAgent: string | null;
+  isTopFrame: boolean;
+} {
+  return {
+    title: pageTitle(),
+    thumbnailUrl: thumbnailUrl(),
+    userAgent: navigator.userAgent || null,
+    isTopFrame: window.top === window,
+  };
+}
+
+function thumbnailUrl(): string | null {
+  const raw =
+    document.querySelector('video[poster]')?.getAttribute('poster') ??
+    document
+      .querySelector('meta[property="og:image"], meta[name="og:image"], meta[name="twitter:image"]')
+      ?.getAttribute('content');
+  if (!raw || /^(blob|data|about|javascript):/i.test(raw)) return null;
+
+  try {
+    return new URL(raw, document.baseURI).toString();
+  } catch {
+    return null;
+  }
 }

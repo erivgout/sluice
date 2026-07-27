@@ -22,9 +22,10 @@ Chrome and Firefox, Manifest V3.
   resolution, bitrate, codec, duration.
 - Downloads segments in parallel with retry, backoff and resume, staging to OPFS
   so a large download doesn't exhaust memory.
-- Replays the original request context (cookies, `Referer`, `Origin`, auth
-  headers) on every segment fetch, which is what most "detected it but the
-  download 403s" failures come down to.
+- Replays the original request context (cookies, `Referer`, `Origin`,
+  `User-Agent`, client hints, fetch metadata, and auth headers) on every
+  manifest and segment fetch, which is what most "detected it but the download
+  403s" failures come down to.
 - Hands the staged segments to a native host that remuxes them with
   `ffmpeg -c copy` into one file.
 
@@ -111,6 +112,13 @@ Then register the companion app with the id you copied:
 cd native-host && go build -o sluice-host . && ./sluice-host install --chrome-id <id>
 ```
 
+YouTube support also requires
+[yt-dlp](https://github.com/yt-dlp/yt-dlp/releases) beside the companion
+binary (for Windows, `native-host/yt-dlp.exe`) or available on `PATH`. Set
+`SLUICE_YTDLP` to an explicit executable path when needed. Sluice passes only
+YouTube-domain cookies for the active browser session, keeps them in a temporary
+file for the duration of the download, and removes that file afterward.
+
 **Restart the browser afterwards** — it only reads the native messaging
 registration at startup. `install` prints a line per browser, so you can see
 whether Brave was actually picked up:
@@ -174,7 +182,8 @@ pnpm test:browser
 
 It launches an isolated Brave profile with the production extension loaded,
 requests the synthetic corpus, verifies detection and badge state, exercises the
-popup and options page, probes the native host, downloads an fMP4 through the
+popup and options page, detects a real YouTube watch page, probes ffmpeg and
+yt-dlp through the native host, downloads an fMP4 through the
 offscreen-document path, and checks the saved file with ffprobe. The normal
 browser profile and download directory are not touched. Set `SLUICE_BRAVE` to a
 full `brave.exe` path when Brave is installed somewhere nonstandard.
@@ -209,8 +218,9 @@ manifest with no allowed origins installs cleanly and then never works, which is
 a worse outcome than not installing it.
 
 `./sluice-host uninstall` removes every registration. `./sluice-host probe`
-reports whether ffmpeg can be found and where output is allowed to go. If ffmpeg
-is somewhere unusual, set `SLUICE_FFMPEG` to its full path.
+reports whether ffmpeg and yt-dlp can be found and where output is allowed to
+go. If either is somewhere unusual, set `SLUICE_FFMPEG` or `SLUICE_YTDLP` to
+its full path.
 
 The host will only write inside your Downloads directory. Paths are rejected if
 they are relative, contain `..`, or resolve — through symlinks — to anywhere

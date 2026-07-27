@@ -279,8 +279,14 @@ async function main() {
 
     const initialRegistry = await waitFor(
       registry,
-      (value) => value?.items?.length === 3,
-      'three detected media entries',
+      (value) =>
+        value?.items?.length === 3 &&
+        value.items.every(
+          (item) =>
+            item.title === 'Sluice Browser Test Video' &&
+            item.thumbnailUrl?.endsWith('/poster.svg'),
+        ),
+      'three detected media entries with page metadata',
     );
     assert(
       initialRegistry.items
@@ -292,7 +298,9 @@ async function main() {
 
     await evaluate(
       pageSession,
-      `fetch('/hls-fmp4/index.m3u8').then((response) => {
+      `fetch('/hls-fmp4/index.m3u8?protected=1', {
+        headers: { 'X-Playback-Token': 'browser-smoke-token' }
+      }).then((response) => {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.text();
       })`,
@@ -301,7 +309,7 @@ async function main() {
       registry,
       (value) =>
         value?.items?.length === 4 &&
-        value.items.some((item) => item.url.endsWith('/hls-fmp4/index.m3u8')),
+        value.items.some((item) => item.url.endsWith('/hls-fmp4/index.m3u8?protected=1')),
       'fMP4 detection',
     );
     const tabId = expandedRegistry.tabId;
@@ -390,9 +398,15 @@ async function main() {
       (text) => typeof text === 'string' && text.includes('Media (4)'),
       'popup media list',
     );
-    for (const expected of ['FILE', 'HLS', 'DASH', '/hls-fmp4/index.m3u8']) {
+    for (const expected of ['FILE', 'HLS', 'DASH', 'Sluice Browser Test Video', '127.0.0.1']) {
       assert(popupText.includes(expected), `Popup is missing ${expected}`);
     }
+    const thumbnailCount = await evaluate(
+      popupSession,
+      `Array.from(document.querySelectorAll('img')).filter(
+        (image) => image.src.endsWith('/poster.svg')).length`,
+    );
+    assert(thumbnailCount === 4, `Expected four media thumbnails, found ${thumbnailCount}`);
 
     const hostStatus = await evaluate(
       popupSession,
@@ -404,12 +418,47 @@ async function main() {
       hostStatus.status.ffmpeg.found,
       `ffmpeg unavailable: ${hostStatus.status.ffmpeg.reason}`,
     );
+    assert(
+      hostStatus.status.ytDlp?.found,
+      `yt-dlp unavailable: ${hostStatus.status.ytDlp?.reason}`,
+    );
+
+    const youtubeTab = await evaluate(
+      workerSession,
+      `chrome.tabs.create({
+        url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        active: false
+      })`,
+    );
+    const youtubeItem = await waitFor(
+      () =>
+        evaluate(
+          workerSession,
+          `(async () => {
+            const stored = await chrome.storage.session.get('registry-snapshot');
+            return stored['registry-snapshot']?.[${JSON.stringify(String(youtubeTab.id))}]?.[0] ?? null;
+          })()`,
+        ),
+      (item) => item?.kind === 'youtube',
+      'YouTube watch-page detection',
+      30_000,
+    );
+    assert(
+      youtubeItem.url.includes('youtube.com/watch?v=aqz-KE-bpKQ'),
+      `Unexpected YouTube item: ${JSON.stringify(youtubeItem)}`,
+    );
+    assert(
+      youtubeItem.requestContext?.userAgent?.includes('Brave') ||
+        youtubeItem.requestContext?.userAgent?.includes('Chrome'),
+      `YouTube item is missing the browser user agent: ${JSON.stringify(youtubeItem)}`,
+    );
+    await evaluate(workerSession, `chrome.tabs.remove(${JSON.stringify(youtubeTab.id)})`);
 
     await evaluate(
       popupSession,
       `(() => {
         const row = Array.from(document.querySelectorAll('li')).find((item) =>
-          item.innerText.includes('/hls-fmp4/index.m3u8'));
+          item.querySelector('[title$="/hls-fmp4/index.m3u8?protected=1"]'));
         const button = row?.querySelector(':scope > button');
         if (!button) throw new Error('fMP4 row button missing');
         button.click();
@@ -461,7 +510,7 @@ async function main() {
       popupSession,
       `(() => {
         const row = Array.from(document.querySelectorAll('li')).find((item) =>
-          item.innerText.includes('/hls-fmp4/index.m3u8'));
+          item.querySelector('[title$="/hls-fmp4/index.m3u8?protected=1"]'));
         const button = Array.from(row?.querySelectorAll('button') ?? []).find(
           (candidate) => candidate.textContent.trim() === 'Download');
         if (!button) throw new Error('fMP4 download button missing');

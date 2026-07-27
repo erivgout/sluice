@@ -367,6 +367,23 @@ describe('planTracks', () => {
       expectedBytes: 2_087_714_816,
     });
   });
+
+  it('creates a companion-backed job for a YouTube watch page', () => {
+    const variant = { ...planVariant('best', 'muxed', 0), segments: [] };
+    const resolved: ResolvedItem = {
+      ...item([variant]),
+      kind: 'youtube',
+      externalDownload: {
+        provider: 'youtube',
+        url: 'https://www.youtube.com/watch?v=owned-video',
+      },
+    };
+
+    expect(jobFor(resolved, variant, 123).externalDownload).toEqual({
+      provider: 'youtube',
+      url: 'https://www.youtube.com/watch?v=owned-video',
+    });
+  });
 });
 
 describe('browser-managed progressive downloads', () => {

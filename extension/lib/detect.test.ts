@@ -10,8 +10,10 @@ import {
   formatBytes,
   isSegmentRequest,
   isSiblingOfKnownManifest,
+  isYouTubeWatchUrl,
   normalizeContentType,
   normalizeUrl,
+  mediaIdentityUrl,
   stableId,
 } from './detect';
 
@@ -58,6 +60,18 @@ describe('classifyResponse', () => {
         contentLength: 500,
       }),
     ).toMatchObject({ kind: 'dash' });
+  });
+
+  it('rejects manifest-looking URLs that actually returned an HTML page', () => {
+    for (const url of [`${CDN}/video.m3u8`, `${CDN}/manifest.mpd`]) {
+      expect(
+        classifyResponse({
+          url,
+          contentType: 'text/html; charset=UTF-8',
+          contentLength: 0,
+        }),
+      ).toBeNull();
+    }
   });
 
   it('ignores query strings when reading the extension', () => {
@@ -123,6 +137,15 @@ describe('classifyResponse', () => {
       classifyResponse({ url: 'not a url', contentType: 'video/mp4', contentLength: 10_000_000 }),
     ).toMatchObject({ kind: 'progressive' });
     expect(extensionOf('not a url')).toBeNull();
+  });
+});
+
+describe('isYouTubeWatchUrl', () => {
+  it('accepts watch and short URLs without matching lookalike domains', () => {
+    expect(isYouTubeWatchUrl('https://www.youtube.com/watch?v=abc123')).toBe(true);
+    expect(isYouTubeWatchUrl('https://youtu.be/abc123')).toBe(true);
+    expect(isYouTubeWatchUrl('https://youtube.example/watch?v=abc123')).toBe(false);
+    expect(isYouTubeWatchUrl('https://www.youtube.com/')).toBe(false);
   });
 });
 
@@ -214,7 +237,7 @@ describe('detect', () => {
 });
 
 describe('captureRequestContext', () => {
-  it('captures referer, origin, user-agent and auth-ish headers', () => {
+  it('captures referer, origin, user-agent, auth, and player fingerprint headers', () => {
     const context = captureRequestContext([
       { name: 'Referer', value: 'https://example.invalid/watch' },
       { name: 'Origin', value: 'https://example.invalid' },
@@ -223,6 +246,10 @@ describe('captureRequestContext', () => {
       { name: 'X-Api-Key', value: 'k1' },
       { name: 'X-Playback-Token', value: 't1' },
       { name: 'X-Custom-Auth-Id', value: 'a1' },
+      { name: 'Accept', value: 'application/vnd.apple.mpegurl' },
+      { name: 'Accept-Language', value: 'en-US,en;q=0.9' },
+      { name: 'Sec-Fetch-Site', value: 'cross-site' },
+      { name: 'Sec-CH-UA-Platform', value: '"Windows"' },
       { name: 'Accept-Encoding', value: 'gzip' },
       { name: 'Cookie', value: 'session=zzz' },
     ]);
@@ -235,6 +262,10 @@ describe('captureRequestContext', () => {
       'X-Api-Key': 'k1',
       'X-Playback-Token': 't1',
       'X-Custom-Auth-Id': 'a1',
+      Accept: 'application/vnd.apple.mpegurl',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Sec-Fetch-Site': 'cross-site',
+      'Sec-CH-UA-Platform': '"Windows"',
     });
   });
 
@@ -257,10 +288,13 @@ describe('captureRequestContext', () => {
     );
   });
 
-  it('uses the pattern from the plan', () => {
+  it('allows auth and player fingerprint headers but not transport-managed headers', () => {
     expect(AUTH_HEADER_PATTERN.test('authorization')).toBe(true);
     expect(AUTH_HEADER_PATTERN.test('x-api-key')).toBe(true);
-    expect(AUTH_HEADER_PATTERN.test('accept')).toBe(false);
+    expect(AUTH_HEADER_PATTERN.test('accept')).toBe(true);
+    expect(AUTH_HEADER_PATTERN.test('sec-fetch-site')).toBe(true);
+    expect(AUTH_HEADER_PATTERN.test('accept-encoding')).toBe(false);
+    expect(AUTH_HEADER_PATTERN.test('cookie')).toBe(false);
   });
 });
 
@@ -277,6 +311,15 @@ describe('helpers', () => {
     expect(normalizeUrl(`${CDN}/a.m3u8#t=10`)).toBe(`${CDN}/a.m3u8`);
     expect(normalizeUrl(`${CDN}/a.m3u8?x=1`)).toBe(`${CDN}/a.m3u8?x=1`);
     expect(normalizeUrl('nonsense')).toBe('nonsense');
+  });
+
+  it('ignores rotating media authorization values when identifying a resource', () => {
+    expect(
+      mediaIdentityUrl(`${CDN}/a.m3u8?quality=480&token=one&sessionId=s1&requestType=manifest`),
+    ).toBe(`${CDN}/a.m3u8?quality=480`);
+    expect(mediaIdentityUrl(`${CDN}/a.m3u8?quality=720`)).not.toBe(
+      mediaIdentityUrl(`${CDN}/a.m3u8?quality=480`),
+    );
   });
 
   it('produces stable, order-sensitive ids', () => {

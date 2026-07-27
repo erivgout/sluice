@@ -93,6 +93,14 @@ func (h *Host) dispatch(ctx context.Context, payload []byte) error {
 		}
 		return h.handleMux(ctx, request)
 
+	case "download-url":
+		var request protocol.DownloadURL
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return h.writer.Write(protocol.NewError("", protocol.CodeBadRequest,
+				"The URL download request was malformed.", err.Error()))
+		}
+		return h.handleURLDownload(ctx, request)
+
 	case "cancel":
 		var request protocol.Cancel
 		if err := json.Unmarshal(payload, &request); err != nil {
@@ -117,14 +125,115 @@ func (h *Host) handleProbe(ctx context.Context) error {
 		return h.writer.Write(protocol.NewReady(Version, protocol.FFmpegInfo{
 			Found:  false,
 			Reason: err.Error(),
-		}, h.roots))
+		}, probeYtDlp(), h.roots))
 	}
 
 	return h.writer.Write(protocol.NewReady(Version, protocol.FFmpegInfo{
 		Found:   true,
 		Version: info.Version,
 		Path:    info.Path,
-	}, h.roots))
+	}, probeYtDlp(), h.roots))
+}
+
+func probeYtDlp() protocol.FFmpegInfo {
+	path, version, err := locateYtDlp()
+	if err != nil {
+		return protocol.FFmpegInfo{Found: false, Reason: err.Error()}
+	}
+	return protocol.FFmpegInfo{Found: true, Version: version, Path: path}
+}
+
+func (h *Host) handleURLDownload(ctx context.Context, request protocol.DownloadURL) error {
+	if request.JobID == "" || !validYouTubeURL(request.URL) {
+		return h.writer.Write(protocol.NewError(request.JobID, protocol.CodeBadRequest,
+			"Only a valid YouTube watch URL can be downloaded.", ""))
+	}
+	outputPath, err := paths.Sanitize(request.OutputPath, h.roots)
+	if err != nil {
+		return h.writer.Write(protocol.NewError(request.JobID, protocol.CodePathRejected,
+			"The output location is not allowed.", err.Error()))
+	}
+	ytDlpPath, _, err := locateYtDlp()
+	if err != nil {
+		return h.writer.Write(protocol.NewError(request.JobID, protocol.CodeYtDlpMissing,
+			"yt-dlp is not available.", err.Error()))
+	}
+	ffmpegInfo, err := ffmpeg.Probe(ctx, h.locator)
+	if err != nil {
+		return h.writer.Write(protocol.NewError(request.JobID, protocol.CodeFFmpegMissing,
+			"ffmpeg is not available.", err.Error()))
+	}
+
+	jobCtx, cancel := context.WithCancel(ctx)
+	h.mu.Lock()
+	h.running[request.JobID] = cancel
+	h.mu.Unlock()
+	h.wait.Add(1)
+	go func() {
+		defer h.wait.Done()
+		defer func() {
+			cancel()
+			h.mu.Lock()
+			delete(h.running, request.JobID)
+			h.mu.Unlock()
+		}()
+
+		cookiePath, cookieErr := writeCookieFile(request.Cookies)
+		if cookieErr != nil {
+			_ = h.writer.Write(protocol.NewError(request.JobID, protocol.CodeBadRequest,
+				"The browser cookies could not be prepared.", cookieErr.Error()))
+			return
+		}
+		if cookiePath != "" {
+			defer os.Remove(cookiePath)
+		}
+
+		actualPath := outputPath
+		err := runYtDlp(jobCtx, ytDlpPath, ffmpegInfo.Path, request.URL, outputPath, cookiePath, request.UserAgent, func(update ytDlpUpdate) {
+			if update.file != "" {
+				actualPath = update.file
+			}
+			if update.percent != nil {
+				_ = h.writer.Write(protocol.Progress{
+					Type: "progress", JobID: request.JobID, Percent: update.percent, Speed: update.speed,
+				})
+			}
+		})
+		// Some public YouTube formats are signed for yt-dlp's extractor client
+		// and return 403 when a browser cookie jar or browser UA is forced onto
+		// the media request. Preserve authenticated access as the first choice,
+		// then retry with yt-dlp's clean client identity only for that precise
+		// media-data failure.
+		if err != nil && (cookiePath != "" || request.UserAgent != "") && shouldRetryYtDlpAnonymously(err) {
+			actualPath = outputPath
+			err = runYtDlp(jobCtx, ytDlpPath, ffmpegInfo.Path, request.URL, outputPath, "", "", func(update ytDlpUpdate) {
+				if update.file != "" {
+					actualPath = update.file
+				}
+				if update.percent != nil {
+					_ = h.writer.Write(protocol.Progress{
+						Type: "progress", JobID: request.JobID, Percent: update.percent, Speed: update.speed,
+					})
+				}
+			})
+		}
+		if err != nil {
+			if jobCtx.Err() != nil {
+				_ = h.writer.Write(protocol.NewError(request.JobID, protocol.CodeCancelled,
+					"The download was cancelled.", ""))
+			} else {
+				_ = h.writer.Write(protocol.NewError(request.JobID, protocol.CodeYtDlpExit,
+					"yt-dlp could not download this video.", err.Error()))
+			}
+			return
+		}
+		var size int64
+		if info, statErr := os.Stat(actualPath); statErr == nil {
+			size = info.Size()
+		}
+		_ = h.writer.Write(protocol.NewDone(request.JobID, actualPath, size))
+	}()
+	return nil
 }
 
 func (h *Host) handleMux(ctx context.Context, request protocol.Mux) error {

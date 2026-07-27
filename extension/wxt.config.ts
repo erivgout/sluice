@@ -32,14 +32,22 @@ export default defineConfig({
       'storage',
       'webRequest',
       'tabs',
+      'cookies',
       'downloads',
       'nativeMessaging',
+      'declarativeNetRequestWithHostAccess',
       ...(browser === 'firefox' ? [] : ['offscreen']),
     ],
     // Detection has to see every request to find media, so this is genuinely
     // <all_urls>. There is no telemetry and nothing leaves the machine — see
     // PLAN §1.2 and the data_collection_permissions declaration below.
     host_permissions: ['<all_urls>'],
+    web_accessible_resources: [
+      {
+        resources: ['manifest-capture-main.js'],
+        matches: ['<all_urls>'],
+      },
+    ],
     ...(browser === 'firefox'
       ? {
           browser_specific_settings: {

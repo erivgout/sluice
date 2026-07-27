@@ -20,6 +20,9 @@ import { deliver } from './deliver';
 import type { DeliveryOutcome } from './deliver';
 import { stableId } from './detect';
 import { SafeFilename } from './filename';
+import { fetchWithRequestContext } from './http';
+import type { FrameFetchRequest, FrameFetchResponse } from './messages';
+import { probeHost, runURLDownload } from './native';
 import type { ResolvedItem } from './resolve';
 import { DEFAULT_SETTINGS, applyTemplate, loadSettings } from './settings';
 import type { Settings } from './settings';
@@ -93,7 +96,7 @@ export function jobFor(
   }
 
   const tracks = planTracks(item, variant);
-  if (tracks.every((track) => track.segments.length === 0)) {
+  if (!item.externalDownload && tracks.every((track) => track.segments.length === 0)) {
     throw new Error('That variant has no segments to download.');
   }
 
@@ -115,6 +118,7 @@ export function jobFor(
     }),
     outputDirectory: settings.outputDirectory,
     directDownload,
+    externalDownload: item.externalDownload,
     pageUrl: item.pageUrl,
     requestContext: item.requestContext,
     createdAt: now,
@@ -166,17 +170,56 @@ export async function fetchSegment(request: {
     headers['Range'] = `bytes=${offset}-${offset + length - 1}`;
   }
 
-  const response = await fetch(request.url, {
-    credentials: 'include',
+  const fromPage = await fetchSegmentFromPage(request.url, request.context, headers);
+  if (fromPage !== null) return fromPage;
+
+  const response = await fetchWithRequestContext(request.url, request.context, {
     headers,
     signal: request.signal,
-    redirect: 'follow',
   });
 
   const failure = classifyStatus(response.status);
   if (failure) throw failure;
 
   return new Uint8Array(await response.arrayBuffer());
+}
+
+async function fetchSegmentFromPage(
+  url: string,
+  context: RequestContext,
+  headers: Record<string, string>,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (context.tabId === undefined || context.frameId === undefined) return null;
+
+  const request: FrameFetchRequest = {
+    type: 'fetch-media-bytes',
+    url,
+    headers,
+  };
+  let response: FrameFetchResponse;
+  try {
+    response = (await browser.tabs.sendMessage(context.tabId, request, {
+      frameId: context.frameId,
+    })) as FrameFetchResponse;
+  } catch {
+    // The frame may have navigated, or an older loaded build may not contain
+    // the bridge. The existing request-context replay remains the fallback.
+    return null;
+  }
+  if (typeof response?.error === 'string') {
+    throw new Error(`Page media request failed: ${response.error}`);
+  }
+  if (!response?.ok || typeof response.base64 !== 'string') return null;
+  return base64ToBytes(response.base64);
+}
+
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }
 
 /** Progress snapshot for a job that is not currently running. */
@@ -200,6 +243,7 @@ export class JobManager {
   readonly #jobs = new Map<string, JobRecord>();
   readonly #running = new Map<string, DownloadScheduler>();
   readonly #directMonitors = new Map<string, ReturnType<typeof setInterval>>();
+  readonly #externalRunning = new Map<string, AbortController>();
   #downloadListenerAttached = false;
   #onChange: (() => void) | null = null;
 
@@ -242,19 +286,21 @@ export class JobManager {
       this.#jobs.set(job.id, {
         ...job,
         state,
-        progress: job.directDownload
-          ? {
-              completed: state === 'completed' ? 1 : 0,
-              total: 1,
-              bytes:
-                state === 'completed' && job.directDownload.expectedBytes !== null
-                  ? job.directDownload.expectedBytes
-                  : 0,
-              ...(job.directDownload.expectedBytes === null
-                ? {}
-                : { totalBytes: job.directDownload.expectedBytes }),
-            }
-          : await readProgress(job, this.#store),
+        progress: job.externalDownload
+          ? { completed: state === 'completed' ? 100 : 0, total: 100, bytes: 0 }
+          : job.directDownload
+            ? {
+                completed: state === 'completed' ? 1 : 0,
+                total: 1,
+                bytes:
+                  state === 'completed' && job.directDownload.expectedBytes !== null
+                    ? job.directDownload.expectedBytes
+                    : 0,
+                ...(job.directDownload.expectedBytes === null
+                  ? {}
+                  : { totalBytes: job.directDownload.expectedBytes }),
+              }
+            : await readProgress(job, this.#store),
       });
 
       if (isManagedDownload && (state === 'running' || state === 'queued')) {
@@ -370,11 +416,107 @@ export class JobManager {
     return this.#jobs.get(job.id)!;
   }
 
+  async startExternal(job: Job): Promise<JobRecord> {
+    if (!job.externalDownload) return this.start(job);
+    this.#update({ ...job, state: 'running', error: null }, { completed: 0, total: 100, bytes: 0 });
+    await this.#persist();
+    void this.#runExternal(job);
+    return this.#jobs.get(job.id)!;
+  }
+
+  async #runExternal(job: Job): Promise<void> {
+    const controller = new AbortController();
+    this.#externalRunning.set(job.id, controller);
+    try {
+      const status = await probeHost();
+      if (!status.available) throw new Error(status.reason);
+      if (!status.ytDlp.found) {
+        throw new Error(status.ytDlp.reason ?? 'yt-dlp is unavailable in the companion app.');
+      }
+      if (!status.ffmpeg.found) {
+        throw new Error(status.ffmpeg.reason ?? 'ffmpeg is unavailable in the companion app.');
+      }
+
+      const directory = job.outputDirectory?.trim() || status.outputRoots[0];
+      if (!directory)
+        throw new Error('The companion app did not provide a writable output folder.');
+      const separator = directory.includes('\\') ? '\\' : '/';
+      const outputPath = `${directory.replace(/[/\\]+$/, '')}${separator}${SafeFilename(
+        job.outputName ?? job.title,
+        'mp4',
+      )}`;
+
+      const result = await runURLDownload(
+        {
+          jobId: job.id,
+          url: job.externalDownload!.url,
+          outputPath,
+          ...(job.requestContext.userAgent ? { userAgent: job.requestContext.userAgent } : {}),
+        },
+        (percent, speed) => {
+          const current = this.#jobs.get(job.id);
+          if (!current || percent === null) return;
+          this.#update(
+            { ...current, state: 'running' },
+            { completed: Math.max(0, Math.min(100, percent)), total: 100 },
+          );
+          const refreshed = this.#jobs.get(job.id);
+          if (refreshed) {
+            this.#jobs.set(job.id, {
+              ...refreshed,
+              stage: speed ? `Downloading · ${speed}` : 'Downloading',
+            });
+            this.#changed();
+          }
+        },
+        controller.signal,
+      );
+
+      const current = this.#jobs.get(job.id);
+      if (!current || current.state === 'cancelled') return;
+      if (!result.ok) {
+        const detail = result.detail?.trim();
+        throw new Error(detail ? `${result.message}\n${detail}` : result.message);
+      }
+      this.#jobs.set(job.id, {
+        ...current,
+        state: 'completed',
+        stage: undefined,
+        progress: { completed: 100, total: 100, bytes: result.bytes },
+        delivery: { kind: 'muxed', outputPath: result.outputPath, bytes: result.bytes },
+        error: null,
+      });
+      this.#changed();
+    } catch (error) {
+      const current = this.#jobs.get(job.id);
+      if (current && current.state !== 'cancelled') {
+        this.#jobs.set(job.id, {
+          ...current,
+          state: 'failed',
+          stage: undefined,
+          error: {
+            code: 'RETRIES_EXHAUSTED',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+        this.#changed();
+      }
+    } finally {
+      this.#externalRunning.delete(job.id);
+      await this.#persist();
+    }
+  }
+
   /** Restarts a paused or failed job; already-downloaded segments are kept. */
   async resume(id: string, options: { concurrency?: number } = {}): Promise<void> {
     const job = this.#jobs.get(id);
     if (!job || this.#running.has(id) || this.#directMonitors.has(id)) return;
     if (job.state === 'completed' || job.state === 'cancelled') return;
+
+    if (job.externalDownload) {
+      await this.startExternal({ ...job, state: 'queued', error: null });
+      return;
+    }
 
     if (job.directDownload) {
       if (job.directDownloadId !== undefined) {
@@ -614,6 +756,8 @@ export class JobManager {
   async cancel(id: string): Promise<void> {
     this.#running.get(id)?.cancel();
     this.#running.delete(id);
+    this.#externalRunning.get(id)?.abort();
+    this.#externalRunning.delete(id);
 
     const job = this.#jobs.get(id);
     if (job?.directDownloadId !== undefined) {
@@ -644,6 +788,8 @@ export class JobManager {
     const job = this.#jobs.get(id);
     if (job && !isTerminal(job.state)) this.#running.get(id)?.cancel();
     this.#running.delete(id);
+    this.#externalRunning.get(id)?.abort();
+    this.#externalRunning.delete(id);
     this.#stopDirectMonitor(id);
     this.#jobs.delete(id);
     await this.#store.remove(id);

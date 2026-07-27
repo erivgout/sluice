@@ -63,6 +63,19 @@ describe('MediaRegistry', () => {
     expect(registry.count(1)).toBe(1);
   });
 
+  it('deduplicates rotating signed URLs and keeps the newest fetchable URL', () => {
+    const registry = new MediaRegistry();
+    const first = `${A}?token=old&sessionId=one&requestType=manifest`;
+    const latest = `${A}?token=fresh&sessionId=two&requestType=manifest`;
+
+    registry.add(1, media(first, { detectedAt: 1 }));
+    const result = registry.add(1, media(latest, { detectedAt: 2 }));
+
+    expect(result.added).toBe(false);
+    expect(registry.count(1)).toBe(1);
+    expect(registry.list(1)[0]).toMatchObject({ url: latest, detectedAt: 2 });
+  });
+
   it('fills in blanks on a repeat sighting without downgrading known fields', () => {
     const registry = new MediaRegistry();
     registry.add(1, media(A, { title: null, contentType: 'application/x-mpegurl' }));
@@ -76,6 +89,27 @@ describe('MediaRegistry', () => {
     expect(item.title).toBe('Episode 1');
     expect(item.contentType).toBe('application/x-mpegurl');
     expect(item.contentLength).toBe(1234);
+  });
+
+  it('enriches technical network entries with page titles and artwork', () => {
+    const registry = new MediaRegistry();
+    registry.add(1, media(A, { title: 'Generic player', thumbnailUrl: null }));
+
+    expect(
+      registry.enrichTab(
+        1,
+        {
+          title: 'My Dress-Up Darling — Episode 3',
+          thumbnailUrl: 'https://images.example.invalid/episode.jpg',
+        },
+        { preferTitle: true },
+      ),
+    ).toBe(true);
+
+    expect(registry.list(1)[0]).toMatchObject({
+      title: 'My Dress-Up Darling — Episode 3',
+      thumbnailUrl: 'https://images.example.invalid/episode.jpg',
+    });
   });
 
   // M1 acceptance: "Navigating away clears the tab's registry."
@@ -131,6 +165,14 @@ describe('MediaRegistry', () => {
     expect(restored.tabs().toSorted()).toEqual([1, 2]);
     expect(restored.list(1)[0]?.title).toBe('Episode 1');
     expect(restored.list(2)[0]?.kind).toBe('dash');
+  });
+
+  it('drops stale manifest URLs that were actually HTML responses', () => {
+    const restored = MediaRegistry.fromSnapshot({
+      '1': [media(A, { contentType: 'text/html; charset=UTF-8' })],
+    });
+
+    expect(restored.list(1)).toEqual([]);
   });
 
   it('survives a missing or malformed snapshot', () => {

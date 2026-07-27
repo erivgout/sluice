@@ -54,14 +54,18 @@ queue offers **Retry**, which re-runs delivery alone. Re-running a mux is
 seconds; re-running a download is hundreds of megabytes. Staged segments are only
 discarded once there is a file to show for them.
 
-## Known gap: `Referer` and `Origin`
+## Request-context failures
 
-Both are [forbidden header names](https://developer.mozilla.org/en-US/docs/Glossary/Forbidden_header_name),
-so `fetch` silently drops them. A CDN that gates on `Referer` will refuse us even
-though the value was captured correctly at detection time. Cookies (via
-`credentials: 'include'`) and custom auth headers such as `Authorization` and
-`X-*-Token` **are** replayed and do work.
+Browser-managed headers such as `Referer`, `Origin`, `User-Agent`, client hints,
+and `Sec-Fetch-*` cannot be assigned by ordinary `fetch`. Sluice replays them
+with a short-lived `declarativeNetRequest` session rule scoped to the exact
+manifest or segment URL. Cookies come from the browser cookie jar, while custom
+auth headers such as `Authorization` and `X-*-Token` are replayed from the
+captured player request.
 
-Fixing this needs a `declarativeNetRequest` rule scoped to the in-flight request.
-The captured values are already stored, so nothing has to be re-detected — see
-[FUTURE.md](../FUTURE.md).
+For embedded players, Sluice also resolves Chromium's top-level cookie partition
+and reads its cookie values only while starting the request; those values are
+never persisted. The rule is removed after the request and never applies to page
+traffic. If a site still rejects a manifest, the popup reports the actual HTTP
+status and host, which distinguishes expired URLs and server-side restrictions
+from a missing request header.

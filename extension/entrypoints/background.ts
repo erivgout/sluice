@@ -12,17 +12,26 @@
  * as a non-persistent event page rather than a service worker, so nothing here
  * may assume `ServiceWorkerGlobalScope`.
  */
-import { detect, normalizeUrl, stableId } from '@/lib/detect';
+import {
+  captureRequestContext,
+  detect,
+  isSegmentRequest,
+  isYouTubeWatchUrl,
+  normalizeUrl,
+  stableId,
+} from '@/lib/detect';
 import type { HeaderPair } from '@/lib/detect';
 import { ingest } from '@/lib/pipeline';
 import { MediaRegistry } from '@/lib/registry';
-import { ResolveError, resolveMedia, resolveVariant } from '@/lib/resolve';
+import { ResolveError, resolveDownloadVariants, resolveMedia } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
 import { JobManager, jobFor } from '@/lib/jobs';
 import { shapeOf } from '@/lib/deliver';
 import { chooseStrategy } from '@/lib/finalize';
 import { probeHost } from '@/lib/native';
 import { loadSettings } from '@/lib/settings';
+import { fetchWithRequestContext, setTransientCookieHeaderLookup } from '@/lib/http';
+import { findCapturedManifest, manifestCacheKey } from '@/lib/manifest-cache';
 import type { Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
 import { MemorySegmentStore, OpfsSegmentStore } from '@sluice/engine';
@@ -31,6 +40,17 @@ import type { RequestContext } from '@sluice/manifests';
 
 const SNAPSHOT_KEY = 'registry-snapshot';
 const BADGE_COLOR = '#14b2cd';
+const MAX_CAPTURED_MANIFESTS = 128;
+const MAX_CAPTURED_MANIFEST_CHARS = 5 * 1024 * 1024;
+const capturedManifests = new Map<string, string>();
+const MAX_SEGMENT_REQUEST_CONTEXTS = 128;
+const segmentRequestContexts = new Map<string, RequestContext>();
+const segmentCookieHeaders = new Map<string, string>();
+setTransientCookieHeaderLookup((url, context) =>
+  context.tabId === undefined
+    ? null
+    : (segmentCookieHeaders.get(segmentRequestContextKey(context.tabId, url)) ?? null),
+);
 
 /**
  * `onBeforeSendHeaders` and `onHeadersReceived` are separate events, so request
@@ -44,6 +64,15 @@ export default defineBackground(() => {
   console.info('[sluice] background starting');
   let registry = new MediaRegistry();
   const pendingHeaders = new Map<string, HeaderPair[]>();
+  const pageMetadata = new Map<
+    number,
+    {
+      title: string | null;
+      thumbnailUrl: string | null;
+      userAgent: string | null;
+      isTopFrame: boolean;
+    }
+  >();
   /**
    * Parsed manifests, keyed by detected-item id. Reopening the popup should not
    * refetch, and a master playlist's variants do not change under us. Cleared
@@ -122,6 +151,34 @@ export default defineBackground(() => {
   function forgetTab(tabId: number): void {
     for (const item of registry.list(tabId)) resolvedCache.delete(item.id);
     registry.clearTab(tabId);
+    pageMetadata.delete(tabId);
+    for (const key of capturedManifests.keys()) {
+      if (key.startsWith(`${tabId}:`)) capturedManifests.delete(key);
+    }
+    for (const key of segmentRequestContexts.keys()) {
+      if (key.startsWith(`${tabId}:`)) segmentRequestContexts.delete(key);
+    }
+    for (const key of segmentCookieHeaders.keys()) {
+      if (key.startsWith(`${tabId}:`)) segmentCookieHeaders.delete(key);
+    }
+  }
+
+  async function enrichDetectedMedia(tabId: number): Promise<void> {
+    let metadata = pageMetadata.get(tabId);
+    if (!metadata) {
+      try {
+        const tab = await browser.tabs.get(tabId);
+        metadata = {
+          title: tab.title?.trim() || null,
+          thumbnailUrl: null,
+          userAgent: null,
+          isTopFrame: true,
+        };
+      } catch {
+        return;
+      }
+    }
+    registry.enrichTab(tabId, metadata, { preferTitle: metadata.isTopFrame });
   }
 
   browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
@@ -180,6 +237,37 @@ export default defineBackground(() => {
       if (details.tabId < 0) return;
 
       void restored.then(async () => {
+        const cookieContext = await cookieContextFor(details.tabId, details.frameId);
+        if (
+          details.statusCode >= 200 &&
+          details.statusCode < 300 &&
+          isSegmentRequest(details.url)
+        ) {
+          const fallbackPageUrl = firefoxDocumentUrl(details) ?? details.initiator ?? null;
+          const captured = captureRequestContext(requestHeaders, {
+            tabId: details.tabId,
+            frameId: details.frameId,
+            cookieStoreId: cookieContext.cookieStoreId,
+            cookiePartitionKey: cookieContext.cookiePartitionKey,
+          });
+          const context: RequestContext = {
+            ...captured,
+            referer: captured.referer ?? fallbackPageUrl,
+            origin:
+              captured.origin ?? (fallbackPageUrl === null ? null : originOf(fallbackPageUrl)),
+          };
+          if (segmentRequestContexts.size >= MAX_SEGMENT_REQUEST_CONTEXTS) {
+            const oldest = segmentRequestContexts.keys().next();
+            if (!oldest.done) segmentRequestContexts.delete(oldest.value);
+          }
+          segmentRequestContexts.set(segmentRequestContextKey(details.tabId, details.url), context);
+          const cookie = requestHeaders.find(
+            (header) => header.name.toLowerCase() === 'cookie',
+          )?.value;
+          if (cookie) {
+            segmentCookieHeaders.set(segmentRequestContextKey(details.tabId, details.url), cookie);
+          }
+        }
         const added = ingest(
           {
             url: details.url,
@@ -189,11 +277,17 @@ export default defineBackground(() => {
           registry,
           {
             tabId: details.tabId,
+            frameId: details.frameId,
             now: Date.now(),
             pageUrlFallback: firefoxDocumentUrl(details) ?? details.initiator ?? null,
+            cookieStoreId: cookieContext.cookieStoreId,
+            cookiePartitionKey: cookieContext.cookiePartitionKey,
           },
         );
-        if (added) await afterChange(details.tabId);
+        if (added) {
+          await enrichDetectedMedia(details.tabId);
+          await afterChange(details.tabId);
+        }
       });
     },
     { urls: ['<all_urls>'] },
@@ -290,17 +384,28 @@ export default defineBackground(() => {
           try {
             // An HLS master variant is 'lazy' until now; this is the second
             // fetch of the two-stage flow in PLAN §5.3.
-            const resolved = await resolveVariant(item, chosen, fetchManifest);
+            const requiredVariants = await resolveDownloadVariants(item, chosen, fetchManifest);
+            const resolved = requiredVariants[0]!;
+            const requiredById = new Map(
+              requiredVariants.map((variant) => [variant.id, variant] as const),
+            );
             const withSegments: ResolvedItem = {
               ...item,
-              variants: item.variants.map((variant) =>
-                variant.id === resolved.id ? resolved : variant,
-              ),
+              variants: item.variants.map((variant) => requiredById.get(variant.id) ?? variant),
             };
             resolvedCache.set(message.id, withSegments);
 
             const settings = await loadSettings();
-            const pendingJob = jobFor(withSegments, resolved, Date.now(), settings);
+            const pendingJob = jobFor(
+              {
+                ...withSegments,
+                requestContext:
+                  requestContextForVariant(message.tabId, resolved) ?? withSegments.requestContext,
+              },
+              resolved,
+              Date.now(),
+              settings,
+            );
             if (
               !pendingJob.directDownload &&
               settings.warnWithoutHost &&
@@ -319,9 +424,11 @@ export default defineBackground(() => {
 
             const job = pendingJob.directDownload
               ? await jobs.startDirect(pendingJob)
-              : await jobs.start(pendingJob, {
-                  concurrency: settings.concurrency,
-                });
+              : pendingJob.externalDownload
+                ? await jobs.startExternal(pendingJob)
+                : await jobs.start(pendingJob, {
+                    concurrency: settings.concurrency,
+                  });
             return { type: 'job-started', job };
           } catch (error) {
             return {
@@ -378,6 +485,112 @@ export default defineBackground(() => {
       case 'host-status':
         return probeHost().then((status): Response => ({ type: 'host-status', status }));
 
+      case 'page-metadata': {
+        const tabId = sender.tab?.id;
+        if (typeof tabId !== 'number') {
+          return Promise.resolve({ type: 'error', message: 'no tab for sender' });
+        }
+        return restored.then(async () => {
+          let youtubeAdded = false;
+          if (message.isTopFrame && isYouTubeWatchUrl(message.pageUrl)) {
+            const url = normalizeUrl(message.pageUrl);
+            const previous = registry
+              .list(tabId)
+              .find((item) => item.kind === 'youtube' && item.url !== url);
+            if (previous) {
+              for (const item of registry.list(tabId)) resolvedCache.delete(item.id);
+              registry.clearTab(tabId);
+            }
+            youtubeAdded = registry.add(tabId, {
+              id: stableId(tabId, url),
+              kind: 'youtube',
+              source: 'dom',
+              reason: 'YouTube watch page',
+              pageUrl: url,
+              url,
+              title: message.title,
+              thumbnailUrl: message.thumbnailUrl,
+              contentType: null,
+              contentLength: null,
+              detectedAt: Date.now(),
+              requestContext: {
+                referer: url,
+                origin: originOf(url),
+                userAgent: message.userAgent,
+                extraHeaders: {},
+                cookieStoreId: null,
+              },
+            }).added;
+          }
+
+          const existing = pageMetadata.get(tabId);
+          const incoming = {
+            title: message.title,
+            thumbnailUrl: message.thumbnailUrl,
+            userAgent: message.userAgent,
+            isTopFrame: message.isTopFrame,
+          };
+          const merged =
+            message.isTopFrame || !existing
+              ? {
+                  title: incoming.title ?? existing?.title ?? null,
+                  thumbnailUrl: incoming.thumbnailUrl ?? existing?.thumbnailUrl ?? null,
+                  userAgent: incoming.userAgent ?? existing?.userAgent ?? null,
+                  isTopFrame: message.isTopFrame || (existing?.isTopFrame ?? false),
+                }
+              : existing.isTopFrame
+                ? {
+                    ...existing,
+                    thumbnailUrl: existing.thumbnailUrl ?? incoming.thumbnailUrl,
+                    userAgent: existing.userAgent ?? incoming.userAgent,
+                  }
+                : {
+                    title: existing.title ?? incoming.title,
+                    thumbnailUrl: existing.thumbnailUrl ?? incoming.thumbnailUrl,
+                    userAgent: existing.userAgent ?? incoming.userAgent,
+                    isTopFrame: false,
+                  };
+          pageMetadata.set(tabId, merged);
+
+          const changed = registry.enrichTab(tabId, merged, {
+            preferTitle: merged.isTopFrame,
+          });
+          if (changed || youtubeAdded) {
+            for (const item of registry.list(tabId)) {
+              const cached = resolvedCache.get(item.id);
+              if (cached) {
+                resolvedCache.set(item.id, {
+                  ...cached,
+                  title: item.title,
+                });
+              }
+            }
+            await afterChange(tabId);
+          }
+          return { type: 'ack' as const };
+        });
+      }
+
+      case 'manifest-body': {
+        const tabId = sender.tab?.id;
+        if (
+          typeof tabId !== 'number' ||
+          message.text.length > MAX_CAPTURED_MANIFEST_CHARS ||
+          !message.text.trimStart().startsWith('#EXTM3U')
+        ) {
+          return Promise.resolve({ type: 'ack' });
+        }
+        return restored.then(() => {
+          const url = normalizeUrl(message.url);
+          if (capturedManifests.size >= MAX_CAPTURED_MANIFESTS) {
+            const oldest = capturedManifests.keys().next();
+            if (!oldest.done) capturedManifests.delete(oldest.value);
+          }
+          capturedManifests.set(manifestCacheKey(tabId, url), message.text);
+          return { type: 'ack' as const };
+        });
+      }
+
       case 'dom-media': {
         const tabId = sender.tab?.id;
         if (typeof tabId !== 'number') {
@@ -401,20 +614,31 @@ export default defineBackground(() => {
               pageUrl: message.pageUrl,
               url,
               title: message.title,
+              thumbnailUrl: pageMetadata.get(tabId)?.thumbnailUrl ?? null,
               contentType: sighting.contentType,
               contentLength: null,
               detectedAt: Date.now(),
               requestContext: {
                 referer: message.pageUrl,
                 origin: originOf(message.pageUrl),
-                userAgent: null,
+                userAgent: pageMetadata.get(tabId)?.userAgent ?? null,
                 extraHeaders: {},
                 cookieStoreId: null,
               },
             });
             changed ||= added;
           }
-          if (changed) await afterChange(tabId);
+          const metadataChanged = registry.enrichTab(
+            tabId,
+            pageMetadata.get(tabId) ?? {
+              title: message.title,
+              thumbnailUrl: null,
+              userAgent: null,
+              isTopFrame: false,
+            },
+            { preferTitle: pageMetadata.get(tabId)?.isTopFrame ?? false },
+          );
+          if (changed || metadataChanged) await afterChange(tabId);
           return { type: 'ack' as const };
         });
       }
@@ -454,28 +678,56 @@ export default defineBackground(() => {
  * Fetches a manifest, replaying as much of the captured request context as the
  * platform allows.
  *
- * Known gap: `Referer` and `Origin` are forbidden header names, so `fetch`
- * silently drops them. A CDN that gates on `Referer` will therefore still refuse
- * us. Replaying those properly needs a `declarativeNetRequest` rule scoped to
- * the in-flight request, which lands with the download engine in M3 — the
- * captured values are already stored, so nothing has to be re-detected.
+ * Forbidden browser-managed headers such as Referer, Origin, User-Agent and
+ * Sec-Fetch-* are applied by a short-lived exact-URL DNR session rule. Ordinary
+ * auth/token headers are supplied to fetch as well. The helper removes the rule
+ * immediately after the request so page traffic is never affected.
  */
 async function fetchManifest(url: string, context: RequestContext): Promise<string> {
-  const response = await fetch(url, {
-    // Cookies are the most common gate, and the browser attaches them itself.
-    credentials: 'include',
-    headers: context.extraHeaders,
-    redirect: 'follow',
-  });
+  if (context.tabId !== undefined) {
+    const captured = findCapturedManifest(capturedManifests, context.tabId, url);
+    if (captured !== undefined) return captured;
+  }
+  if (context.tabId !== undefined && context.frameId !== undefined) {
+    try {
+      const fromFrame = (await browser.tabs.sendMessage(
+        context.tabId,
+        { type: 'fetch-manifest-text', url },
+        { frameId: context.frameId },
+      )) as { ok: boolean; status?: number; text?: string };
+      if (fromFrame.ok && typeof fromFrame.text === 'string') return fromFrame.text;
+    } catch {
+      // The frame may have navigated or closed. The background replay below
+      // remains useful for ordinary CDNs and resumable jobs.
+    }
+  }
+
+  const response = await fetchWithRequestContext(url, context);
 
   if (!response.ok) {
-    throw new Error(
-      response.status === 401 || response.status === 403
-        ? `The server refused the request (HTTP ${response.status}). It likely requires headers the extension cannot yet replay.`
-        : `The server returned HTTP ${response.status}.`,
-    );
+    throw new Error(`HTTP ${response.status} from ${new URL(url).host}`);
   }
   return response.text();
+}
+
+function requestContextForVariant(
+  tabId: number,
+  variant: ResolvedItem['variants'][number],
+): RequestContext | undefined {
+  const firstUrl =
+    variant.initSegment?.url ??
+    (Array.isArray(variant.segments) ? variant.segments[0]?.url : undefined);
+  return firstUrl === undefined
+    ? undefined
+    : segmentRequestContexts.get(segmentRequestContextKey(tabId, firstUrl));
+}
+
+function segmentRequestContextKey(tabId: number, url: string): string {
+  try {
+    return `${tabId}:${new URL(url).origin}`;
+  } catch {
+    return `${tabId}:${url}`;
+  }
 }
 
 /**
@@ -494,4 +746,34 @@ function originOf(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+async function cookieContextFor(
+  tabId: number,
+  frameId: number,
+): Promise<{
+  cookieStoreId: string | null;
+  cookiePartitionKey: RequestContext['cookiePartitionKey'];
+}> {
+  let cookieStoreId: string | null = null;
+  let cookiePartitionKey: RequestContext['cookiePartitionKey'] = null;
+  try {
+    const stores = await browser.cookies.getAllCookieStores();
+    cookieStoreId = stores.find((store) => store.tabIds.includes(tabId))?.id ?? null;
+  } catch {
+    // The default store is correct for ordinary non-container tabs.
+  }
+
+  const cookies = browser.cookies as typeof browser.cookies & {
+    getPartitionKey?: (details: { tabId: number; frameId: number }) => Promise<{
+      partitionKey: NonNullable<RequestContext['cookiePartitionKey']>;
+    }>;
+  };
+  try {
+    cookiePartitionKey =
+      (await cookies.getPartitionKey?.({ tabId, frameId }))?.partitionKey ?? null;
+  } catch {
+    // Firefox and older Chromium versions have no frame partition API.
+  }
+  return { cookieStoreId, cookiePartitionKey };
 }

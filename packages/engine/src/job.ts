@@ -60,6 +60,11 @@ export type Job = {
     extension: string;
     expectedBytes: number | null;
   };
+  /** A site extractor handled by the native companion (currently YouTube). */
+  externalDownload?: {
+    provider: 'youtube';
+    url: string;
+  };
   pageUrl: string;
   /** Replayed on every segment fetch — PLAN §5.2. */
   requestContext: RequestContext;
@@ -107,6 +112,7 @@ export function createJob(input: {
   outputName?: string;
   outputDirectory?: string;
   directDownload?: Job['directDownload'];
+  externalDownload?: Job['externalDownload'];
   pageUrl: string;
   requestContext: RequestContext;
   createdAt: number;
@@ -130,6 +136,7 @@ export function createJob(input: {
     ...(input.outputName === undefined ? {} : { outputName: input.outputName }),
     ...(input.outputDirectory === undefined ? {} : { outputDirectory: input.outputDirectory }),
     ...(input.directDownload === undefined ? {} : { directDownload: input.directDownload }),
+    ...(input.externalDownload === undefined ? {} : { externalDownload: input.externalDownload }),
     pageUrl: input.pageUrl,
     requestContext: input.requestContext,
     tracks: input.tracks,

@@ -12,7 +12,7 @@ import { filenameOf, formatBytes } from '@/lib/detect';
 import { t } from '@/lib/i18n';
 import type { JobRecord } from '@/lib/jobs';
 import type { Request, Response } from '@/lib/messages';
-import { describeVariant, sortVariants } from '@/lib/resolve';
+import { describeVariant, displayVariants } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
 import type { HostStatus } from '@/lib/native';
 import type { DetectedMedia } from '@/lib/types';
@@ -29,6 +29,14 @@ const KIND_LABEL: Record<DetectedMedia['kind'], string> = {
   hls: 'HLS',
   dash: 'DASH',
   progressive: 'FILE',
+  youtube: 'YT',
+};
+
+const KIND_DESCRIPTION: Record<DetectedMedia['kind'], string> = {
+  hls: 'Adaptive HLS stream',
+  dash: 'Adaptive DASH stream',
+  progressive: 'Direct media file',
+  youtube: 'YouTube video',
 };
 
 /** How often to re-poll while a download is in flight. */
@@ -224,6 +232,7 @@ function MediaRow({
   onSwitch: (tab: Tab) => void;
 }) {
   const [row, setRow] = useState<RowState>({ status: 'collapsed' });
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startWarning, setStartWarning] = useState<{
@@ -280,10 +289,12 @@ function MediaRow({
   );
 
   const details = [
-    item.contentLength !== null ? formatBytes(item.contentLength) : null,
-    item.contentType,
-    item.source === 'dom' ? 'found in page' : null,
+    item.contentLength !== null && item.contentLength > 0 ? formatBytes(item.contentLength) : null,
+    friendlyContentType(item.contentType),
+    item.source === 'dom' ? 'Found in player' : null,
   ].filter((value): value is string => value !== null);
+  const thumbnail = item.thumbnailUrl && !thumbnailFailed ? item.thumbnailUrl : null;
+  const title = readableTitle(item);
 
   return (
     <li>
@@ -291,20 +302,37 @@ function MediaRow({
         type="button"
         onClick={toggle}
         aria-expanded={row.status === 'resolved'}
-        class="flex w-full items-start gap-2 px-4 py-3 text-left transition-colors hover:bg-white/5"
+        class="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors hover:bg-white/5"
       >
-        <span class="mt-px shrink-0 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-accent">
-          {KIND_LABEL[item.kind]}
+        <span class="relative flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/10 bg-gradient-to-br from-white/10 to-black/20">
+          {thumbnail ? (
+            <img
+              src={thumbnail}
+              alt=""
+              loading="lazy"
+              class="size-full object-cover"
+              onError={() => setThumbnailFailed(true)}
+            />
+          ) : (
+            <span class="text-xl text-ink-dim/50" aria-hidden="true">
+              ▶
+            </span>
+          )}
+          <span class="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide text-accent">
+            {KIND_LABEL[item.kind]}
+          </span>
         </span>
         <span class="min-w-0 flex-1">
-          <span class="block truncate font-medium" title={item.url}>
-            {item.title ?? filenameOf(item.url)}
+          <span class="line-clamp-2 block font-medium leading-4" title={title}>
+            {title}
           </span>
-          <span class="block truncate text-[11px] text-ink-dim" title={item.url}>
-            {item.url}
+          <span class="mt-1 block truncate text-[11px] text-ink-dim" title={item.url}>
+            {sourceHost(item.url)} · {KIND_DESCRIPTION[item.kind]}
           </span>
           {details.length > 0 && (
-            <span class="mt-1 block text-[11px] text-ink-dim/70">{details.join(' · ')}</span>
+            <span class="mt-1 block truncate text-[10px] text-ink-dim/70">
+              {details.join(' · ')}
+            </span>
           )}
         </span>
         <span
@@ -334,6 +362,49 @@ function MediaRow({
   );
 }
 
+function readableTitle(item: DetectedMedia): string {
+  const sourceFilename = filenameOf(item.url);
+  const title = item.title?.trim();
+  if (title && title !== sourceFilename) return title;
+
+  if (item.kind === 'progressive' && !looksTechnical(sourceFilename)) {
+    return sourceFilename.replace(/\.[a-z0-9]{2,5}$/i, '');
+  }
+  return `Video from ${sourceHost(item.url)}`;
+}
+
+function looksTechnical(value: string): boolean {
+  return (
+    value.length > 54 ||
+    /\.(m3u8|mpd)$/i.test(value) ||
+    /(?:^|[_-])[a-f0-9]{16,}(?:[_.-]|$)/i.test(value) ||
+    /\d{12,}/.test(value)
+  );
+}
+
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'media source';
+  }
+}
+
+function friendlyContentType(contentType: string | null): string | null {
+  const normalized = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (!normalized) return null;
+  const names: Record<string, string> = {
+    'application/vnd.apple.mpegurl': 'HLS playlist',
+    'application/x-mpegurl': 'HLS playlist',
+    'application/dash+xml': 'DASH manifest',
+    'video/mp4': 'MP4',
+    'video/webm': 'WebM',
+    'audio/mpeg': 'MP3',
+    'audio/mp4': 'M4A',
+  };
+  return names[normalized] ?? normalized;
+}
+
 function VariantList({
   item,
   starting,
@@ -360,7 +431,7 @@ function VariantList({
     );
   }
 
-  const variants = sortVariants(item.variants);
+  const variants = displayVariants(item.variants);
 
   return (
     <div class="pb-2">
@@ -401,6 +472,7 @@ function VariantList({
               key={variant.id}
               variant={variant}
               direct={item.kind === 'progressive'}
+              external={item.kind === 'youtube'}
               busy={starting === variant.id}
               disabled={starting !== null || item.unsupported}
               onDownload={() => onDownload(variant)}
@@ -415,12 +487,14 @@ function VariantList({
 function VariantRow({
   variant,
   direct,
+  external,
   busy,
   disabled,
   onDownload,
 }: {
   variant: Variant;
   direct: boolean;
+  external: boolean;
   busy: boolean;
   disabled: boolean;
   onDownload: () => void;
@@ -429,11 +503,13 @@ function VariantRow({
     variant.bandwidth !== null ? `${Math.round(variant.bandwidth / 1000)} kbps` : null,
     variant.durationSec !== null ? formatDuration(variant.durationSec) : null,
     variant.estimatedBytes !== null ? `~${formatBytes(variant.estimatedBytes)}` : null,
-    direct
-      ? 'Direct file'
-      : Array.isArray(variant.segments)
-        ? `${variant.segments.length} segments`
-        : null,
+    external
+      ? 'Best video + audio'
+      : direct
+        ? 'Direct file'
+        : Array.isArray(variant.segments)
+          ? `${variant.segments.length} segments`
+          : null,
   ].filter((value): value is string => value !== null);
 
   return (
@@ -559,9 +635,11 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
           {job.title}
         </p>
         <span class="shrink-0 text-[11px] tabular-nums text-ink-dim">
-          {totalBytes !== undefined && totalBytes > 0
-            ? `${formatBytes(bytes)} / ${formatBytes(totalBytes)}`
-            : `${completed}/${total}`}
+          {job.externalDownload
+            ? `${Math.round(completed)}%`
+            : totalBytes !== undefined && totalBytes > 0
+              ? `${formatBytes(bytes)} / ${formatBytes(totalBytes)}`
+              : `${completed}/${total}`}
         </span>
       </div>
 

@@ -10,7 +10,14 @@
 import { existsSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CORPUS_DIR, startCorpusServer } from '../../scripts/corpus-server.mjs';
-import { ResolveError, describeVariant, resolveMedia, sortVariants } from './resolve';
+import {
+  ResolveError,
+  describeVariant,
+  displayVariants,
+  resolveDownloadVariants,
+  resolveMedia,
+  sortVariants,
+} from './resolve';
 import type { ManifestFetcher } from './resolve';
 import type { DetectedMedia } from './types';
 import type { Variant } from '@sluice/manifests';
@@ -184,6 +191,61 @@ describe.skipIf(!HAS_CORPUS)('resolveMedia against the corpus', () => {
   });
 });
 
+describe('YouTube resolution', () => {
+  it('creates a companion-backed best-video-and-audio choice without fetching a manifest', async () => {
+    const item = await resolveMedia(
+      {
+        ...detected('https://www.youtube.com/watch?v=owned-video', 'youtube'),
+        title: 'My uploaded video',
+      },
+      () => {
+        throw new Error('YouTube should be delegated to the companion');
+      },
+    );
+
+    expect(item.externalDownload).toEqual({
+      provider: 'youtube',
+      url: 'https://www.youtube.com/watch?v=owned-video',
+    });
+    expect(item.variants).toHaveLength(1);
+    expect(item.variants[0]?.id).toBe('best');
+  });
+});
+
+describe('HLS alternate audio', () => {
+  const master = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch",LANGUAGE="de",DEFAULT=NO,AUTOSELECT=YES,URI="audio/de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="audio/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480,AUDIO="aud"
+video/480.m3u8
+`;
+  const media = `#EXTM3U
+#EXT-X-TARGETDURATION:4
+#EXTINF:4,
+segment.m4s
+#EXT-X-ENDLIST
+`;
+
+  it('exposes default audio first and resolves it with a selected video rendition', async () => {
+    const item = await resolveMedia(
+      detected('https://cdn.invalid/master.m3u8', 'hls'),
+      async () => master,
+    );
+    expect(item.variants.map((variant) => variant.contentType)).toEqual([
+      'video',
+      'audio',
+      'audio',
+    ]);
+    expect(item.variants[1]?.url).toBe('https://cdn.invalid/audio/en.m3u8');
+    expect(displayVariants(item.variants).map((variant) => variant.contentType)).toEqual(['video']);
+
+    const required = await resolveDownloadVariants(item, item.variants[0]!, async () => media);
+    expect(required.map((variant) => variant.contentType)).toEqual(['video', 'audio']);
+    expect(required.every((variant) => Array.isArray(variant.segments))).toBe(true);
+    expect(required[1]?.url).toBe('https://cdn.invalid/audio/en.m3u8');
+  });
+});
+
 /** Builds a bare Variant; only the fields sortVariants reads matter here. */
 function makeVariant(
   id: string,
@@ -215,5 +277,9 @@ describe('variant presentation', () => {
     ]);
 
     expect(sorted.map((v) => v.id)).toEqual(['v1080', 'v360', 'm', 'a']);
+  });
+
+  it('still displays an audio-only rendition', () => {
+    expect(displayVariants([makeVariant('a', 'audio', null)])).toHaveLength(1);
   });
 });

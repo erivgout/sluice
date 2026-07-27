@@ -18,6 +18,22 @@ export type DomMediaSighting = {
   contentType: string | null;
 };
 
+/** Private worker → content-script request for a fetch in the player's JS world. */
+export type FrameFetchRequest = {
+  type: 'fetch-media-bytes';
+  url: string;
+  headers: Record<string, string>;
+};
+
+export type FrameFetchResponse = {
+  ok: boolean;
+  status: number;
+  /** Base64 keeps binary intact across Chromium's JSON message transport. */
+  base64?: string;
+  /** A page-bridge failure that should not be hidden by a background retry. */
+  error?: string;
+};
+
 export type Request =
   /** Popup asking for what has been detected in a tab. */
   | { type: 'list-media'; tabId: number }
@@ -43,7 +59,18 @@ export type Request =
   /** Popup asking whether the companion app is reachable. */
   | { type: 'host-status' }
   /** Content script reporting a DOM scan result. */
-  | { type: 'dom-media'; pageUrl: string; title: string | null; sightings: DomMediaSighting[] };
+  | { type: 'dom-media'; pageUrl: string; title: string | null; sightings: DomMediaSighting[] }
+  /** MAIN-world observer forwarding a successfully delivered HLS playlist. */
+  | { type: 'manifest-body'; pageUrl: string; url: string; text: string }
+  /** Page/frame metadata used to label network-only media detections. */
+  | {
+      type: 'page-metadata';
+      pageUrl: string;
+      title: string | null;
+      thumbnailUrl: string | null;
+      userAgent: string | null;
+      isTopFrame: boolean;
+    };
 
 export type Response =
   | { type: 'media-list'; items: DetectedMedia[] }

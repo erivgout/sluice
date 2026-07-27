@@ -86,12 +86,14 @@ export function startCorpusServer({ root = CORPUS_DIR, port = 0 } = {}) {
 const TEST_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <title>sluice detection test</title>
+<meta property="og:title" content="Sluice Browser Test Video">
+<meta property="og:image" content="/poster.svg">
 <style>body{font:14px system-ui;background:#111;color:#eee;padding:2rem;max-width:44rem}
 code{background:#222;padding:.1rem .3rem;border-radius:3px}li{margin:.4rem 0}</style>
 <h1>sluice detection test</h1>
 <p>This page requests one of each. The toolbar badge should reach <b>3</b>.</p>
 <ul id="log"></ul>
-<video controls width="480" src="/progressive/clip.mp4"></video>
+<video controls width="480" poster="/poster.svg" src="/progressive/clip.mp4"></video>
 <script>
 const log = document.getElementById('log');
 const note = (text) => { const li = document.createElement('li'); li.textContent = text; log.append(li); };
@@ -109,10 +111,32 @@ note('Progressive MP4: requested by the <video> element below');
 </script>`;
 
 async function serve(root, req, res) {
-  const pathname = new URL(req.url ?? '/', 'http://x').pathname;
+  const requestUrl = new URL(req.url ?? '/', 'http://x');
+  const pathname = requestUrl.pathname;
   if (pathname === '/' || pathname === '/index.html') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(TEST_PAGE);
+    return;
+  }
+  if (pathname === '/poster.svg') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml' });
+    res.end(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="100%" height="100%" fill="#13242b"/><circle cx="240" cy="135" r="54" fill="#14b2cd"/><path d="M225 102l55 33-55 33z" fill="white"/></svg>',
+    );
+    return;
+  }
+  // This fixture is intentionally gated like a hotlink-protected CDN. The
+  // browser smoke test makes the page request it with this player token, then
+  // resolves it through the extension. A successful resolve proves the
+  // captured request headers were replayed rather than merely recorded.
+  if (
+    pathname === '/hls-fmp4/index.m3u8' &&
+    requestUrl.searchParams.has('protected') &&
+    (req.headers['x-playback-token'] !== 'browser-smoke-token' ||
+      req.headers['sec-fetch-site'] !== 'same-origin')
+  ) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('missing player request context');
     return;
   }
 

@@ -47,6 +47,7 @@ Install flags:
 
 Environment:
   %s   Full path to an ffmpeg binary, when PATH is not enough.
+  %s   Full path to a yt-dlp binary, when PATH is not enough.
 `
 
 func main() {
@@ -97,7 +98,7 @@ func run(args []string) error {
 		fmt.Println(Version)
 		return nil
 	case "help", "--help", "-h":
-		fmt.Printf(usage, Version, ffmpeg.EnvOverride)
+		fmt.Printf(usage, Version, ffmpeg.EnvOverride, ytDlpEnv)
 		return nil
 	default:
 		return fmt.Errorf("unknown command %q (try `sluice-host help`)", command)
@@ -139,6 +140,11 @@ func runProbe() error {
 		return err
 	}
 	fmt.Printf("ffmpeg %s\n%s\n", info.Version, info.Path)
+	if path, version, ytErr := locateYtDlp(); ytErr == nil {
+		fmt.Printf("yt-dlp %s\n%s\n", version, path)
+	} else {
+		fmt.Printf("yt-dlp unavailable: %v\n", ytErr)
+	}
 	fmt.Printf("\nOutput is allowed in:\n")
 	for _, root := range paths.DefaultRoots() {
 		fmt.Printf("  %s\n", root)

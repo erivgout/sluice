@@ -20,7 +20,13 @@ export type FFmpegInfo = {
 };
 
 export type HostStatus =
-  | { available: true; hostVersion: string; ffmpeg: FFmpegInfo; outputRoots: string[] }
+  | {
+      available: true;
+      hostVersion: string;
+      ffmpeg: FFmpegInfo;
+      ytDlp: FFmpegInfo;
+      outputRoots: string[];
+    }
   | { available: false; reason: string };
 
 export type MuxInput = { path: string; kind: 'video' | 'audio' | 'muxed' };
@@ -39,7 +45,13 @@ export type MuxResult =
   | { ok: false; code: string; message: string; detail?: string };
 
 type HostMessage =
-  | { type: 'ready'; hostVersion: string; ffmpeg: FFmpegInfo; outputRoots?: string[] }
+  | {
+      type: 'ready';
+      hostVersion: string;
+      ffmpeg: FFmpegInfo;
+      ytDlp?: FFmpegInfo;
+      outputRoots?: string[];
+    }
   | { type: 'progress'; jobId: string; percent?: number; speed?: string }
   | { type: 'done'; jobId: string; outputPath: string; bytes: number }
   | { type: 'error'; jobId?: string; code: string; message: string; detail?: string };
@@ -70,6 +82,7 @@ export async function probeHost(): Promise<HostStatus> {
       available: true,
       hostVersion: ready.hostVersion,
       ffmpeg: ready.ffmpeg,
+      ytDlp: ready.ytDlp ?? { found: false, reason: 'The companion app is too old for YouTube.' },
       outputRoots: ready.outputRoots ?? [],
     };
   } catch (error) {
@@ -77,6 +90,102 @@ export async function probeHost(): Promise<HostStatus> {
   } finally {
     port.disconnect();
   }
+}
+
+export type URLDownloadRequest = {
+  jobId: string;
+  url: string;
+  outputPath: string;
+  userAgent?: string;
+};
+
+type NativeCookie = {
+  domain: string;
+  path: string;
+  name: string;
+  value: string;
+  secure: boolean;
+  expirationDate?: number;
+};
+
+export async function runURLDownload(
+  request: URLDownloadRequest,
+  onProgress?: (percent: number | null, speed: string | null) => void,
+  signal?: AbortSignal,
+): Promise<MuxResult> {
+  let port: Browser.runtime.Port;
+  try {
+    port = browser.runtime.connectNative(HOST_NAME);
+  } catch (error) {
+    return { ok: false, code: 'HOST_UNAVAILABLE', message: describeConnectFailure(error) };
+  }
+
+  return new Promise<MuxResult>((resolve) => {
+    let settled = false;
+    const finish = (result: MuxResult) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', cancel);
+      port.disconnect();
+      resolve(result);
+    };
+    const cancel = () => {
+      port.postMessage({ type: 'cancel', jobId: request.jobId });
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+
+    port.onMessage.addListener((raw: unknown) => {
+      const message = raw as HostMessage;
+      if ('jobId' in message && message.jobId && message.jobId !== request.jobId) return;
+      if (message.type === 'progress') {
+        onProgress?.(message.percent ?? null, message.speed ?? null);
+      } else if (message.type === 'done') {
+        finish({ ok: true, outputPath: message.outputPath, bytes: message.bytes });
+      } else if (message.type === 'error') {
+        finish({
+          ok: false,
+          code: message.code,
+          message: message.message,
+          ...(message.detail === undefined ? {} : { detail: message.detail }),
+        });
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      finish({
+        ok: false,
+        code: 'HOST_DISCONNECTED',
+        message: describeConnectFailure(browser.runtime.lastError),
+      });
+    });
+    void youtubeCookies()
+      .then((cookies) => {
+        port.postMessage({ type: 'download-url', ...request, cookies });
+      })
+      .catch((error: unknown) => {
+        finish({
+          ok: false,
+          code: 'COOKIE_READ_FAILED',
+          message: `The extension could not read the YouTube session: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        });
+      });
+  });
+}
+
+async function youtubeCookies(): Promise<NativeCookie[]> {
+  const found = await browser.cookies.getAll({ domain: 'youtube.com' });
+  return found.map((cookie) => {
+    const result: NativeCookie = {
+      domain: cookie.domain,
+      path: cookie.path,
+      name: cookie.name,
+      value: cookie.value,
+      secure: cookie.secure,
+    };
+    if (cookie.expirationDate !== undefined) result.expirationDate = cookie.expirationDate;
+    return result;
+  });
 }
 
 /**

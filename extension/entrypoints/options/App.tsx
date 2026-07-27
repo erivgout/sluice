@@ -177,9 +177,13 @@ function HostDetail({ status }: { status: HostStatus | null }) {
       <p class="mt-1 text-[13px] text-ink">Ready</p>
       <p class="mt-1 text-[11px] text-ink-dim">
         host {status.hostVersion} · ffmpeg {status.ffmpeg.version}
+        {status.ytDlp.found ? ` · yt-dlp ${status.ytDlp.version}` : ''}
       </p>
       {status.ffmpeg.path && (
         <p class="mt-0.5 truncate font-mono text-[11px] text-ink-dim/70">{status.ffmpeg.path}</p>
+      )}
+      {!status.ytDlp.found && (
+        <p class="mt-1 text-[11px] text-amber-200">YouTube unavailable: {status.ytDlp.reason}</p>
       )}
     </>
   );
