@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Message contract between the content script, the popup and the background
  * worker. One discriminated union in one file, so a new message type cannot be

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * DASH MPD parser — PLAN §5.4, ISO/IEC 23009-1.
  *

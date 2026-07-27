@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Static file server for the generated test corpus — PLAN §7.
  *

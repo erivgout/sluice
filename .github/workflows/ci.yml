@@ -61,6 +61,11 @@ jobs:
           test -f extension/.output/chrome-mv3/manifest.json
           test -f extension/.output/firefox-mv3/manifest.json
 
+      # PLAN §6 acceptance: the README instructions have to work from nothing.
+      - name: Assert the release packaging works
+        working-directory: extension
+        run: pnpm zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: unpacked-extensions

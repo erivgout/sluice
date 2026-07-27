@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 export { parseMpd, DashParseError } from './mpd';
 export type { DashManifest } from './mpd';
 export { parseXml, XmlParseError, decodeEntities } from './xml';

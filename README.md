@@ -7,13 +7,11 @@ remuxing via ffmpeg, because the browser sandbox can't.
 
 Chrome and Firefox, Manifest V3.
 
-> **Status: milestone 3 of 6.** Detect, parse and download all work: the
-> extension observes network traffic, parses the manifest, lists real variants,
-> and downloads the segments to disk with retry, resume and cancel. Protected
-> content is refused at parse time. What is missing is the last step — the
-> segments are staged on disk but not yet muxed into one playable file, which is
-> milestones 4 and 5. See [PLAN.md](PLAN.md) for the roadmap and
-> [DECISIONS.md](DECISIONS.md) for deviations from it.
+> **Status: feature complete (milestone 6 of 6).** The full path works —
+> detect, parse, download, remux, file on disk. 439 automated tests, including an
+> end-to-end run that ffprobes the output. See [DECISIONS.md](DECISIONS.md) for
+> every deviation from [PLAN.md](PLAN.md), and **[What has not been
+> verified](#what-has-not-been-verified)** below for the honest gaps.
 
 ## What it does
 
@@ -44,6 +42,18 @@ sites you use this on.
 
 It also contains no telemetry, no analytics, no accounts, and no site-specific
 code. A site that doesn't work is a documented limitation, not a patch target.
+
+## Settings
+
+Right-click the toolbar icon → **Options**, or `chrome://extensions` → Details →
+Extension options.
+
+| Setting            | Default                   | Notes                                                                 |
+| ------------------ | ------------------------- | --------------------------------------------------------------------- |
+| Parallel downloads | 6                         | 1–16. More is faster up to the point the CDN starts rate-limiting.    |
+| Filename           | `{title}`                 | `{title}`, `{height}`, `{date}`. Unknown placeholders are left alone. |
+| Output folder      | browser's download folder | Must be inside the companion app's allow-list, or it is refused.      |
+| Warn without host  | on                        | Warn before starting a download that will need the companion app.     |
 
 ## Repository layout
 
@@ -157,6 +167,25 @@ Without the host the extension still works in a degraded mode: progressive files
 download directly, and single-track fMP4 or MP4 HLS is concatenated in-browser.
 Anything needing a real mux shows an actionable "install the companion app"
 message rather than producing a broken file.
+
+## What has not been verified
+
+Stated plainly, because "it has tests" and "it has been run" are different
+claims:
+
+- **The extension has never been loaded into a real browser profile.** Every
+  layer beneath the browser API boundary is tested — parsers, engine, native
+  host, and an end-to-end run that drives the real host binary over the real
+  stdio protocol and ffprobes the output. What has not executed is the thin
+  binding layer: the `webRequest` listeners, the offscreen document, and
+  `chrome.downloads`. That code typechecks and builds; it has not run.
+- **No screenshots.** Same reason.
+- **The install flow was verified on Windows only.** `install`/`uninstall` were
+  run for real against all four browser families there, and the registry was
+  confirmed clean afterwards. The macOS and Linux manifest paths are unit-tested
+  against a temporary home directory, not exercised on those systems.
+- **CI has never run.** The workflows are valid YAML and every step in them has
+  been run locally, but there is no remote to push to.
 
 ## Distribution
 

@@ -217,3 +217,34 @@ each. Newest last.
 - **`SLUICE_OUTPUT_ROOTS` was added to the host.** It is how a user relocates
   output, and how the end-to-end test points the host at a temporary directory
   instead of the real Downloads folder.
+
+## M6 — Hardening and release
+
+- **Settings are four options, saved on change.** Every one is something the
+  plan calls for and a user has a real reason to change. Anything configurable
+  only because it was easy to make configurable is a maintenance cost and a
+  support question. No Save button: the settings are independent and none can
+  fail in a way worth confirming first.
+- **`normalizeSettings` treats storage as untrusted.** Storage survives extension
+  upgrades, so a value written by a version that no longer exists can be any
+  shape at all.
+- **`t()` takes the English string inline as its fallback.** The call sites are
+  the expensive part of i18n, so they ship now; the strings stay readable in
+  source, and a missing key degrades to correct English rather than to a raw
+  identifier. WXT types the key union from the messages file, so a typo is a
+  compile error.
+- **SPDX headers rather than the full GPL boilerplate.** Two lines per file
+  instead of twelve, which is the modern convention and does not bury the file's
+  own documentation under a licence notice.
+- **`docs/errors.md` is organised by what the user sees**, not by which module
+  raised it. The rule it enforces: name the thing that is wrong, not the layer
+  that noticed. "Install the companion app" is wrong advice when the companion
+  app is installed and ffmpeg is missing.
+- **Version bumped to 0.1.0.** Feature-complete against the plan, and 0.0.0 would
+  misdescribe it. Still 0.x because it has not been run in a real browser.
+- **`options_ui.open_in_tab` is set via a meta tag in the page**, not a manifest
+  key — WXT owns `options_ui` and overwrites the key.
+- **The fresh-clone check is a real git clone into a temp directory**, not a VM.
+  It follows the README from nothing: install, corpus, test, typecheck, lint,
+  build both browsers, go test, go build, probe. A clean VM would additionally
+  prove the toolchain prerequisites, which this cannot.

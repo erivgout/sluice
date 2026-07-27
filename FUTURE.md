@@ -17,6 +17,21 @@ Nothing in this file should be built before M6 ships.
 - **Chapters and metadata embedding.** Title, artist, chapter markers passed
   through to ffmpeg's metadata options.
 
+## Known gaps in what does ship
+
+- **`Referer` and `Origin` are not replayed on segment fetches.** Both are
+  forbidden header names, so `fetch` drops them silently, and a CDN that gates on
+  `Referer` will refuse us. Fixing it needs a `declarativeNetRequest` rule scoped
+  to the in-flight request. The values are already captured at detection time, so
+  nothing has to be re-detected. Cookies and custom auth headers do work today.
+- **`SegmentBase` downloads the whole file.** Enumerating sub-segments means
+  fetching and parsing the `sidx` box. Downloading the file whole is correct,
+  just less granular — no resume within a Representation.
+- **Assembly holds a track in one Blob.** The parts stay disk-backed as OPFS
+  `File` handles, so this is not a memory copy, but it does mean a track is
+  staged to the Downloads folder before it is muxed. A very large download
+  briefly needs roughly twice its own size on disk.
+
 ## Ideas without a home yet
 
 - **Byte-accurate progress.** Currently progress is completed-segments over

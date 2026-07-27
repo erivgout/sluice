@@ -14,9 +14,12 @@ export default defineConfig({
     plugins: [preact(), tailwindcss()],
   }),
   manifest: ({ browser }) => ({
-    name: 'sluice',
-    description:
-      'Detect, enumerate and download HLS, DASH and progressive media from the pages you visit.',
+    // __MSG_ keys resolve against public/_locales. English only for now
+    // (PLAN §6); adding a locale is a new messages.json and nothing else.
+    default_locale: 'en',
+    name: '__MSG_extensionName__',
+    description: '__MSG_extensionDescription__',
+    action: { default_title: '__MSG_extensionName__' },
     // Permissions are added milestone by milestone.
     //   storage    — the per-tab registry lives in storage.session (M1)
     //   webRequest — observational only; MV3 removed webRequestBlocking, which

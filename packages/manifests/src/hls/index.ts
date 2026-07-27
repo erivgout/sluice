@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 export { parseHlsPlaylist, applyMediaPlaylist, HlsParseError } from './playlist';
 export type {
   HlsMasterPlaylist,

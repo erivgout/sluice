@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * DASH `SegmentTemplate` identifier substitution — ISO/IEC 23009-1 §5.3.9.4.4.
  *

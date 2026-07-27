@@ -1,0 +1,34 @@
+{
+  "extensionName": {
+    "message": "sluice",
+    "description": "The extension's name, shown in the browser's extension list."
+  },
+  "extensionDescription": {
+    "message": "Detect, enumerate and download HLS, DASH and progressive media from the pages you visit.",
+    "description": "Shown under the name in the browser's extension list."
+  },
+  "optionsTitle": {
+    "message": "sluice settings",
+    "description": "Heading of the settings page."
+  },
+  "noMediaDetected": {
+    "message": "No media detected on this page.",
+    "description": "Popup empty state."
+  },
+  "noMediaHint": {
+    "message": "Detection watches network traffic — try starting playback.",
+    "description": "Popup empty state, second line."
+  },
+  "protectedContent": {
+    "message": "Protected content — not supported",
+    "description": "Shown instead of a variant list when a manifest declares DRM."
+  },
+  "companionMissing": {
+    "message": "Companion app unavailable",
+    "description": "Banner heading when the native host cannot be reached."
+  },
+  "nothingDownloading": {
+    "message": "Nothing downloading.",
+    "description": "Downloads tab empty state."
+  }
+}

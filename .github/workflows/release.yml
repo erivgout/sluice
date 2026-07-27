@@ -1,0 +1,151 @@
+name: Release
+
+# Tag a version to cut a release:
+#   git tag v0.1.0 && git push origin v0.1.0
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build (dry run; no release is published)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  host:
+    name: host ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64, ext: .exe }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Build
+        working-directory: native-host
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          # A static binary is the whole point: the user should be able to drop
+          # it anywhere without worrying about a libc version.
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" \
+            -o "dist/sluice-host-${GOOS}-${GOARCH}${{ matrix.ext }}" .
+
+      - name: Package
+        working-directory: native-host/dist
+        run: |
+          name="sluice-host-${{ matrix.goos }}-${{ matrix.goarch }}"
+          cp ../../LICENSE .
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            zip "${name}.zip" "${name}${{ matrix.ext }}" LICENSE
+          else
+            chmod +x "${name}"
+            tar czf "${name}.tar.gz" "${name}" LICENSE
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            native-host/dist/*.tar.gz
+            native-host/dist/*.zip
+          if-no-files-found: error
+
+  extension:
+    name: extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # A release that does not typecheck or pass its tests should not exist.
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Generate test corpus
+        run: pnpm corpus -- --duration 8
+
+      - run: pnpm test
+
+      - name: Package both targets
+        working-directory: extension
+        run: pnpm zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-zips
+          path: extension/.output/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: [host, extension]
+    runs-on: ubuntu-latest
+    # Only a tag push publishes; workflow_dispatch is a dry run that still
+    # produces artifacts for inspection.
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+          generate_release_notes: true
+          body: |
+            ## Installing
+
+            1. Download the extension zip for your browser and load it unpacked
+               (`chrome://extensions` → Developer mode → Load unpacked, or
+               `about:debugging` → Load Temporary Add-on).
+            2. Download the `sluice-host` archive for your platform, unpack it,
+               and register it:
+
+               ```
+               ./sluice-host install --chrome-id <your-extension-id>
+               ```
+
+               Firefox needs no id. Chromium browsers are skipped without one —
+               find it at `chrome://extensions` with Developer mode on.
+            3. ffmpeg must be on `PATH`, or set `SLUICE_FFMPEG` to its location.
+               `./sluice-host probe` will tell you what it found.
+
+            The companion app is optional: single-file and fragmented-MP4
+            downloads work without it. Anything needing a remux will say so
+            rather than saving a broken file.
+
+            **sluice does not circumvent DRM.** Protected content is refused when
+            the manifest is parsed.

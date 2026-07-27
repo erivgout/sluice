@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Turning a `DetectedMedia` into a parsed `MediaItem` — the M1 → M2 upgrade.
  *

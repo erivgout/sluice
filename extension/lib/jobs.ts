@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * The extension's side of the download engine: turning a user's variant pick
  * into a job, running it, persisting it, and resuming it after the worker dies.
@@ -18,6 +20,7 @@ import { deliver } from './deliver';
 import type { DeliveryOutcome } from './deliver';
 import { stableId } from './detect';
 import type { ResolvedItem } from './resolve';
+import { loadSettings } from './settings';
 
 /** `chrome.storage.local` key holding every known job, by id. */
 export const JOBS_KEY = 'jobs';
@@ -246,8 +249,11 @@ export class JobManager {
   }
 
   async #run(job: Job, options: { concurrency?: number }): Promise<void> {
+    // An explicit override wins; otherwise the user's setting decides.
+    const concurrency = options.concurrency ?? (await loadSettings()).concurrency;
+
     const scheduler = new DownloadScheduler(this.#store, fetchSegment, {
-      ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+      concurrency,
       onProgress: (progress: Progress) => {
         const current = this.#jobs.get(progress.jobId);
         if (!current) return;

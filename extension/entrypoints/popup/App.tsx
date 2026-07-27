@@ -1,3 +1,5 @@
+// Copyright (C) 2026 the sluice authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * M3 popup: detected media with real variants, plus a downloads queue.
  *
@@ -7,6 +9,7 @@
 import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { filenameOf, formatBytes } from '@/lib/detect';
+import { t } from '@/lib/i18n';
 import type { JobRecord } from '@/lib/jobs';
 import type { Request, Response } from '@/lib/messages';
 import { describeVariant, sortVariants } from '@/lib/resolve';
@@ -180,9 +183,9 @@ function MediaView({
   if (state.items.length === 0) {
     return (
       <Centered>
-        <p class="text-ink-dim">No media detected on this page.</p>
+        <p class="text-ink-dim">{t('noMediaDetected', 'No media detected on this page.')}</p>
         <p class="mt-1 text-[11px] text-ink-dim/70">
-          Detection watches network traffic — try starting playback.
+          {t('noMediaHint', 'Detection watches network traffic — try starting playback.')}
         </p>
       </Centered>
     );
@@ -330,7 +333,9 @@ function VariantList({
   if (item.protection.protected) {
     return (
       <div class="mx-4 mb-3 rounded border border-amber-400/20 bg-amber-400/10 px-3 py-2">
-        <p class="text-[11px] font-medium text-amber-200">Protected content — not supported</p>
+        <p class="text-[11px] font-medium text-amber-200">
+          {t('protectedContent', 'Protected content — not supported')}
+        </p>
         <p class="mt-1 text-[11px] text-amber-200/70">{item.protection.reason}</p>
       </div>
     );
@@ -420,7 +425,7 @@ function DownloadsView({ jobs, onChanged }: { jobs: JobRecord[]; onChanged: () =
   if (jobs.length === 0) {
     return (
       <Centered>
-        <p class="text-ink-dim">Nothing downloading.</p>
+        <p class="text-ink-dim">{t('nothingDownloading', 'Nothing downloading.')}</p>
         <p class="mt-1 text-[11px] text-ink-dim/70">Pick a variant from the Media tab.</p>
       </Centered>
     );
@@ -468,7 +473,7 @@ function HostBanner() {
 
   return (
     <footer class="shrink-0 border-t border-amber-400/20 bg-amber-400/10 px-4 py-2">
-      <p class="text-[11px] text-amber-200">Companion app unavailable</p>
+      <p class="text-[11px] text-amber-200">{t('companionMissing', 'Companion app unavailable')}</p>
       <p class="mt-0.5 text-[11px] text-amber-200/70">{reason}</p>
       <p class="mt-0.5 text-[11px] text-amber-200/70">
         Single-file and fragmented-MP4 downloads still work without it.
