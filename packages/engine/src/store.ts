@@ -33,6 +33,15 @@ export interface SegmentStore {
   remove(jobId: string): Promise<void>;
   /** Job ids with anything stored. Used to find orphans after a restart. */
   jobs(): Promise<string[]>;
+  /**
+   * A track's payloads in playback order, init segment first.
+   *
+   * Returns `BlobPart`s rather than bytes so the OPFS implementation can hand
+   * back `File` handles: passing those to `new Blob([...])` keeps the data
+   * disk-backed, where reading every segment into memory first would defeat the
+   * entire point of staging a multi-gigabyte download on disk.
+   */
+  parts(jobId: string, trackId: string): Promise<BlobPart[]>;
 }
 
 function fileName(sequence: number): string {
@@ -154,6 +163,20 @@ export class OpfsSegmentStore implements SegmentStore {
     }
     return ids;
   }
+
+  async parts(jobId: string, trackId: string): Promise<BlobPart[]> {
+    const directory = await this.#directory([jobId, trackId], { create: false });
+    if (!directory) return [];
+
+    const sequences = await this.list(jobId, trackId);
+    const parts: BlobPart[] = [];
+    for (const sequence of sequences) {
+      const handle = await directory.getFileHandle(fileName(sequence));
+      // A File is a Blob: this stays a disk-backed reference, not a copy.
+      parts.push(await handle.getFile());
+    }
+    return parts;
+  }
 }
 
 /**
@@ -197,6 +220,15 @@ export class MemorySegmentStore implements SegmentStore {
 
   async jobs(): Promise<string[]> {
     return [...this.#data.keys()];
+  }
+
+  async parts(jobId: string, trackId: string): Promise<BlobPart[]> {
+    const track = this.#data.get(jobId)?.get(trackId);
+    if (!track) return [];
+    return [...track.keys()]
+      .toSorted((a, b) => a - b)
+      .map((sequence) => track.get(sequence)!)
+      .filter((data): data is SegmentBytes => data !== undefined);
   }
 
   /** Test helper: the bytes stored for one segment. */

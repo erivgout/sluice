@@ -4,6 +4,7 @@
  * added on one side without the other side failing to typecheck.
  */
 import type { JobRecord } from './jobs';
+import type { HostStatus } from './native';
 import type { ResolvedItem } from './resolve';
 import type { DetectedMedia } from './types';
 
@@ -27,6 +28,12 @@ export type Request =
   | { type: 'cancel-job'; jobId: string }
   | { type: 'resume-job'; jobId: string }
   | { type: 'remove-job'; jobId: string }
+  /** Re-run delivery for a job whose segments are already downloaded. */
+  | { type: 'retry-delivery'; jobId: string }
+  /** Reveal a finished file in the OS file manager. */
+  | { type: 'open-folder'; jobId: string }
+  /** Popup asking whether the companion app is reachable. */
+  | { type: 'host-status' }
   /** Content script reporting a DOM scan result. */
   | { type: 'dom-media'; pageUrl: string; title: string | null; sightings: DomMediaSighting[] };
 
@@ -35,5 +42,6 @@ export type Response =
   | { type: 'media-resolved'; item: ResolvedItem }
   | { type: 'job-list'; jobs: JobRecord[] }
   | { type: 'job-started'; job: JobRecord }
+  | { type: 'host-status'; status: HostStatus }
   | { type: 'ack' }
   | { type: 'error'; message: string };

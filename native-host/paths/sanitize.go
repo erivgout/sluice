@@ -50,9 +50,33 @@ var windowsReserved = map[string]bool{
 	"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
 }
 
+// EnvRoots overrides the write allow-list with an OS-separated path list. This
+// is how a user relocates output, and how the integration tests point the host
+// at a temporary directory. Widening the allow-list is a decision the user makes
+// explicitly; nothing in the protocol can do it.
+const EnvRoots = "SLUICE_OUTPUT_ROOTS"
+
 // DefaultRoots is the allow-list when none is configured: the user's Downloads
 // directory. Deliberately narrow — widening it is a decision the user makes.
 func DefaultRoots() []string {
+	if configured := os.Getenv(EnvRoots); configured != "" {
+		var roots []string
+		for _, root := range filepath.SplitList(configured) {
+			trimmed := strings.TrimSpace(root)
+			// Only absolute, existing directories. A relative or missing entry
+			// would silently widen or void the allow-list.
+			if trimmed == "" || !filepath.IsAbs(trimmed) {
+				continue
+			}
+			if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
+				roots = append(roots, trimmed)
+			}
+		}
+		if len(roots) > 0 {
+			return roots
+		}
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil

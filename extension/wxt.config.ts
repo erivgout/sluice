@@ -22,7 +22,17 @@ export default defineConfig({
     //   webRequest — observational only; MV3 removed webRequestBlocking, which
     //                we neither have nor need (M1)
     //   tabs       — tab lifecycle, and the popup resolving its own tab (M1)
-    permissions: ['storage', 'webRequest', 'tabs'],
+    //   downloads  — staging assembled tracks to disk, and saving the result (M5)
+    //   offscreen  — URL.createObjectURL does not exist in an MV3 worker (M5)
+    //   nativeMessaging — talking to sluice-host for the remux (M5)
+    permissions: [
+      'storage',
+      'webRequest',
+      'tabs',
+      'downloads',
+      'nativeMessaging',
+      ...(browser === 'firefox' ? [] : ['offscreen']),
+    ],
     // Detection has to see every request to find media, so this is genuinely
     // <all_urls>. There is no telemetry and nothing leaves the machine — see
     // PLAN §1.2 and the data_collection_permissions declaration below.

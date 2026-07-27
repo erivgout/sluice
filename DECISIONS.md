@@ -181,3 +181,39 @@ each. Newest last.
 - **`FirefoxExtensionID` is asserted against `wxt.config.ts` in a test.** If the
   two drift, Firefox simply never launches the host, with no error anywhere the
   user would think to look.
+
+## M5 — End to end
+
+- **Staged tracks go through `chrome.downloads` to reach the host.** This is the
+  awkward joint in the design and the plan does not address it: `docs/protocol.md`
+  says "send file paths, the host reads from disk", but OPFS lives inside the
+  browser profile in an opaque form that no external process can read. So each
+  track is concatenated in the offscreen document, handed to `chrome.downloads`
+  to land in a staging folder, and `downloads.search` supplies the absolute path
+  the browser actually used. Those paths go to the host. It is more moving parts
+  than the plan implies, but it is the only route that keeps media bytes off the
+  1 MB stdio channel.
+- **The output directory is derived from where the browser put the staging
+  files**, not from guessing the Downloads path. The user may have moved it, and
+  the host would refuse a wrong guess anyway.
+- **`URL.createObjectURL` forces the offscreen document.** It does not exist in
+  an MV3 service worker and `chrome.downloads` needs a URL. Firefox needs no
+  offscreen document — its MV3 background already runs in a document context —
+  so the code feature-detects rather than branching on browser name.
+- **Concatenated MPEG-TS is refused without the host.** It is not an MP4 however
+  it is named, and saving it as one is exactly the "silently produce a broken
+  file" PLAN §5.8 rules out. Fragmented MP4 _is_ concatenated, because with its
+  init segment it really does join into a valid file — that is what makes the
+  degraded mode worth having rather than a stub.
+- **Delivery failing is not the download failing.** The segments stay on disk and
+  the queue offers "Retry", because re-running a mux is seconds and re-running a
+  download is hundreds of megabytes. Staged segments are only discarded once
+  there is a file to show for them.
+- **`SafeFilename` is implemented twice, in TypeScript and Go**, with the same
+  cases asserted in both test suites. The host's copy is the security boundary;
+  the extension's exists so the user gets a sensible name rather than a
+  rejection. A drift shows up as downloads that mysteriously fail, so the shared
+  cases are pinned on both sides.
+- **`SLUICE_OUTPUT_ROOTS` was added to the host.** It is how a user relocates
+  output, and how the end-to-end test points the host at a temporary directory
+  instead of the real Downloads folder.

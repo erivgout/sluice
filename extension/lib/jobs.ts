@@ -14,6 +14,8 @@ import {
 } from '@sluice/engine';
 import type { Job, Progress, SegmentStore, TrackPlan } from '@sluice/engine';
 import type { RequestContext, Variant } from '@sluice/manifests';
+import { deliver } from './deliver';
+import type { DeliveryOutcome } from './deliver';
 import { stableId } from './detect';
 import type { ResolvedItem } from './resolve';
 
@@ -23,6 +25,14 @@ export const JOBS_KEY = 'jobs';
 export type JobRecord = Job & {
   /** Cached so the queue can render without re-reading the store. */
   progress: { completed: number; total: number; bytes: number };
+  /**
+   * Set once every segment is downloaded and the file has been produced — or
+   * could not be. A job is not finished when its segments are; it is finished
+   * when there is something the user can open.
+   */
+  delivery?: DeliveryOutcome | undefined;
+  /** Free-text stage while delivery runs, e.g. "Combining". */
+  stage?: string | undefined;
 };
 
 /**
@@ -190,9 +200,9 @@ export class JobManager {
   async #persist(): Promise<void> {
     const record: Record<string, Job> = {};
     for (const [id, job] of this.#jobs) {
-      // `progress` is derived, so it is not persisted — it would be a second
-      // copy of a fact the store already holds.
-      const { progress: _progress, ...rest } = job;
+      // `progress` is derived from the store, and `stage` is momentary. Neither
+      // is persisted: they would be second copies of facts held elsewhere.
+      const { progress: _progress, stage: _stage, ...rest } = job;
       record[id] = rest;
     }
     try {
@@ -259,6 +269,13 @@ export class JobManager {
     try {
       const finished = await scheduler.run(job);
       this.#update(finished);
+
+      // Downloading every segment is not the same as producing a file. The job
+      // stays 'running' through delivery so the queue keeps showing progress
+      // rather than claiming success while the mux is still going.
+      if (finished.state === 'completed') {
+        await this.#deliver(finished);
+      }
     } catch (error) {
       // The scheduler resolves rather than rejecting for expected failures, so
       // reaching here means something genuinely unexpected went wrong.
@@ -271,6 +288,62 @@ export class JobManager {
       this.#running.delete(job.id);
       await this.#persist();
     }
+  }
+
+  /**
+   * Produces the final file. Delivery failing is not the download failing: the
+   * segments are still on disk, so the job is left resumable and the reason is
+   * shown, rather than the work being thrown away.
+   */
+  async #deliver(job: Job): Promise<void> {
+    const record = this.#jobs.get(job.id);
+    this.#jobs.set(job.id, {
+      ...(record ?? { ...job, progress: { completed: 0, total: 0, bytes: 0 } }),
+      ...job,
+      state: 'running',
+      stage: 'Preparing',
+      progress: record?.progress ?? { completed: 0, total: 0, bytes: 0 },
+    });
+    this.#changed();
+
+    let outcome: DeliveryOutcome;
+    try {
+      outcome = await deliver(job, (stage) => {
+        const current = this.#jobs.get(job.id);
+        if (!current) return;
+        this.#jobs.set(job.id, { ...current, stage });
+        this.#changed();
+      });
+    } catch (error) {
+      outcome = {
+        kind: 'blocked',
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const current = this.#jobs.get(job.id);
+    if (!current) return;
+
+    this.#jobs.set(job.id, {
+      ...current,
+      state: outcome.kind === 'blocked' ? 'failed' : 'completed',
+      stage: undefined,
+      delivery: outcome,
+      error:
+        outcome.kind === 'blocked' ? { code: 'RETRIES_EXHAUSTED', message: outcome.reason } : null,
+    });
+    this.#changed();
+
+    // Only discard the staged segments once there is a file to show for them.
+    if (outcome.kind !== 'blocked') await this.#store.remove(job.id);
+    await this.#persist();
+  }
+
+  /** Re-runs delivery for a job whose segments are already downloaded. */
+  async retryDelivery(id: string): Promise<void> {
+    const job = this.#jobs.get(id);
+    if (!job || this.#running.has(id)) return;
+    await this.#deliver(job);
   }
 
   /** Stops a job and discards its staged segments — PLAN M3 acceptance. */

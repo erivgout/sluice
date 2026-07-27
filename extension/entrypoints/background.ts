@@ -17,6 +17,7 @@ import { MediaRegistry } from '@/lib/registry';
 import { ResolveError, resolveMedia, resolveVariant } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
 import { JobManager, jobFor } from '@/lib/jobs';
+import { probeHost } from '@/lib/native';
 import type { Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
 import { MemorySegmentStore, OpfsSegmentStore } from '@sluice/engine';
@@ -293,6 +294,32 @@ export default defineBackground(() => {
             await jobs.remove(message.jobId);
             return { type: 'job-list', jobs: jobs.list() };
           });
+
+        case 'retry-delivery':
+          return jobsReady.then(async (): Promise<Response> => {
+            await jobs.retryDelivery(message.jobId);
+            return { type: 'job-list', jobs: jobs.list() };
+          });
+
+        case 'open-folder':
+          return jobsReady.then((): Response => {
+            const job = jobs.get(message.jobId);
+            const delivery = job?.delivery;
+            if (delivery?.kind === 'muxed') {
+              // showDefaultFolder is the only reveal that works for a file the
+              // host wrote, since the browser has no download entry for it.
+              browser.downloads.showDefaultFolder();
+              return { type: 'ack' };
+            }
+            if (delivery?.kind === 'saved') {
+              browser.downloads.show(delivery.downloadId);
+              return { type: 'ack' };
+            }
+            return { type: 'error', message: 'There is no saved file for that job yet.' };
+          });
+
+        case 'host-status':
+          return probeHost().then((status): Response => ({ type: 'host-status', status }));
 
         case 'dom-media': {
           const tabId = sender.tab?.id;

@@ -275,3 +275,37 @@ func TestDefaultRootsAreAbsolute(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvRootsOverride(t *testing.T) {
+	custom := t.TempDir()
+	t.Setenv(EnvRoots, custom)
+
+	roots := DefaultRoots()
+	if len(roots) != 1 || roots[0] != custom {
+		t.Fatalf("DefaultRoots() = %v, want [%s]", roots, custom)
+	}
+}
+
+// A relative or missing entry would silently widen or void the allow-list.
+func TestEnvRootsIgnoresUnusableEntries(t *testing.T) {
+	real := t.TempDir()
+	t.Setenv(EnvRoots, strings.Join(
+		[]string{"relative/path", filepath.Join(real, "does-not-exist"), real},
+		string(filepath.ListSeparator),
+	))
+
+	roots := DefaultRoots()
+	if len(roots) != 1 || roots[0] != real {
+		t.Fatalf("DefaultRoots() = %v, want only the usable entry [%s]", roots, real)
+	}
+}
+
+func TestEnvRootsFallsBackWhenNothingUsable(t *testing.T) {
+	t.Setenv(EnvRoots, "relative/only")
+	roots := DefaultRoots()
+	// Falls back to the default rather than leaving an empty allow-list, which
+	// Sanitize would treat as "refuse everything".
+	if len(roots) == 0 {
+		t.Fatal("expected a fallback to the default roots")
+	}
+}

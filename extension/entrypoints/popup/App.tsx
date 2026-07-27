@@ -11,6 +11,7 @@ import type { JobRecord } from '@/lib/jobs';
 import type { Request, Response } from '@/lib/messages';
 import { describeVariant, sortVariants } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
+import type { HostStatus } from '@/lib/native';
 import type { DetectedMedia } from '@/lib/types';
 import type { Variant } from '@sluice/manifests';
 
@@ -410,7 +411,7 @@ const STATE_LABEL: Record<JobRecord['state'], string> = {
   queued: 'Queued',
   running: 'Downloading',
   paused: 'Paused',
-  completed: 'Segments downloaded',
+  completed: 'Done',
   failed: 'Failed',
   cancelled: 'Cancelled',
 };
@@ -432,10 +433,47 @@ function DownloadsView({ jobs, onChanged }: { jobs: JobRecord[]; onChanged: () =
           <JobRow key={job.id} job={job} onChanged={onChanged} />
         ))}
       </ul>
-      <footer class="shrink-0 border-t border-white/10 px-4 py-2 text-[11px] text-ink-dim/70">
-        Segments are staged on disk. Muxing into one file lands in milestone 4.
-      </footer>
+      <HostBanner />
     </>
+  );
+}
+
+/**
+ * Surfaces the companion app's absence before a download ends in it, rather than
+ * after the user has waited for one.
+ */
+function HostBanner() {
+  const [status, setStatus] = useState<HostStatus | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const response = await send({ type: 'host-status' });
+      if (response?.type === 'host-status') setStatus(response.status);
+    })();
+  }, []);
+
+  if (status === null) return null;
+
+  if (status.available && status.ffmpeg.found) {
+    return (
+      <footer class="shrink-0 border-t border-white/10 px-4 py-2 text-[11px] text-ink-dim/70">
+        Companion app ready · ffmpeg {status.ffmpeg.version}
+      </footer>
+    );
+  }
+
+  const reason = status.available
+    ? (status.ffmpeg.reason ?? 'ffmpeg was not found.')
+    : status.reason;
+
+  return (
+    <footer class="shrink-0 border-t border-amber-400/20 bg-amber-400/10 px-4 py-2">
+      <p class="text-[11px] text-amber-200">Companion app unavailable</p>
+      <p class="mt-0.5 text-[11px] text-amber-200/70">{reason}</p>
+      <p class="mt-0.5 text-[11px] text-amber-200/70">
+        Single-file and fragmented-MP4 downloads still work without it.
+      </p>
+    </footer>
   );
 }
 
@@ -452,6 +490,10 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
   const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
   const done = job.state === 'completed';
   const failed = job.state === 'failed';
+  const delivered = job.delivery?.kind === 'muxed' || job.delivery?.kind === 'saved';
+  // Every segment is on disk but no file was produced: retrying delivery is the
+  // useful action, not re-downloading hundreds of megabytes.
+  const canRetryDelivery = failed && completed >= total && total > 0;
 
   return (
     <li class="px-4 py-3">
@@ -479,13 +521,19 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
       </div>
 
       <div class="mt-1.5 flex items-center gap-2 text-[11px] text-ink-dim">
-        <span>{STATE_LABEL[job.state]}</span>
+        <span>{job.stage ?? STATE_LABEL[job.state]}</span>
         {bytes > 0 && <span>· {formatBytes(bytes)}</span>}
         <span class="ml-auto flex gap-1">
+          {delivered && (
+            <Action onClick={() => act({ type: 'open-folder', jobId: job.id })}>Show file</Action>
+          )}
           {(job.state === 'running' || job.state === 'queued') && (
             <Action onClick={() => act({ type: 'cancel-job', jobId: job.id })}>Cancel</Action>
           )}
-          {(job.state === 'paused' || failed) && (
+          {canRetryDelivery && (
+            <Action onClick={() => act({ type: 'retry-delivery', jobId: job.id })}>Retry</Action>
+          )}
+          {(job.state === 'paused' || (failed && !canRetryDelivery)) && (
             <Action onClick={() => act({ type: 'resume-job', jobId: job.id })}>Resume</Action>
           )}
           {(done || failed || job.state === 'cancelled') && (
@@ -494,7 +542,20 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
         </span>
       </div>
 
+      {job.delivery?.kind === 'muxed' && (
+        <p class="mt-1 truncate text-[11px] text-ink-dim/70" title={job.delivery.outputPath}>
+          Saved to {job.delivery.outputPath}
+        </p>
+      )}
+      {job.delivery?.kind === 'saved' && (
+        <p class="mt-1 truncate text-[11px] text-ink-dim/70">Saved as {job.delivery.filename}</p>
+      )}
       {job.error && <p class="mt-1 text-[11px] text-red-300">{job.error.message}</p>}
+      {canRetryDelivery && (
+        <p class="mt-1 text-[11px] text-ink-dim/70">
+          Every segment is downloaded — only the final step failed, so retrying is cheap.
+        </p>
+      )}
     </li>
   );
 }
