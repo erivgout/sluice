@@ -165,6 +165,20 @@ You can also browse the corpus by hand:
 node scripts/corpus-server.mjs
 ```
 
+The Chromium binding layer has a real Brave smoke test:
+
+```bash
+pnpm build:chrome
+pnpm test:browser
+```
+
+It launches an isolated Brave profile with the production extension loaded,
+requests the synthetic corpus, verifies detection and badge state, exercises the
+popup and options page, probes the native host, downloads an fMP4 through the
+offscreen-document path, and checks the saved file with ffprobe. The normal
+browser profile and download directory are not touched. Set `SLUICE_BRAVE` to a
+full `brave.exe` path when Brave is installed somewhere nonstandard.
+
 ### Icons
 
 `pnpm icons` regenerates `extension/public/icon/*.png` from the analytic shape
@@ -208,18 +222,16 @@ download directly, and single-track fMP4 or MP4 HLS is concatenated in-browser.
 Anything needing a real mux shows an actionable "install the companion app"
 message rather than producing a broken file.
 
-## What has not been verified
+## Verification scope
 
-Stated plainly, because "it has tests" and "it has been run" are different
+Stated plainly, because automated coverage and platform coverage are different
 claims:
 
-- **The extension has never been loaded into a real browser profile.** Every
-  layer beneath the browser API boundary is tested — parsers, engine, native
-  host, and an end-to-end run that drives the real host binary over the real
-  stdio protocol and ffprobes the output. What has not executed is the thin
-  binding layer: the `webRequest` listeners, the offscreen document, and
-  `chrome.downloads`. That code typechecks and builds; it has not run.
-- **No screenshots.** Same reason.
+- **The Chromium binding layer is verified in Brave on Windows.** The smoke test
+  runs `webRequest`, `storage.session`, the action badge, popup/options UI,
+  native messaging, the offscreen document, `chrome.downloads`, and ffprobe
+  against an isolated profile. Its screenshots are written under
+  `extension/.output/browser-smoke/`.
 - **The install flow was verified on Windows only.** `install`/`uninstall` were
   run for real against all four browser families there, and the registry was
   confirmed clean afterwards. The macOS and Linux manifest paths are unit-tested

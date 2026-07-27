@@ -226,6 +226,10 @@ function MediaRow({
   const [row, setRow] = useState<RowState>({ status: 'collapsed' });
   const [starting, setStarting] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
+  const [startWarning, setStartWarning] = useState<{
+    variant: Variant;
+    message: string;
+  } | null>(null);
 
   const toggle = useCallback(() => {
     if (row.status !== 'collapsed') {
@@ -248,22 +252,26 @@ function MediaRow({
   }, [row.status, tabId, item.id]);
 
   const download = useCallback(
-    async (variant: Variant) => {
+    async (variant: Variant, confirmedWithoutHost = false) => {
       if (tabId === null) return;
       setStarting(variant.id);
       setStartError(null);
+      setStartWarning(null);
 
       const response = await send({
         type: 'start-download',
         tabId,
         id: item.id,
         variantId: variant.id,
+        confirmedWithoutHost,
       });
       setStarting(null);
 
       if (response?.type === 'job-started') {
         await onStarted();
         onSwitch('downloads');
+      } else if (response?.type === 'download-warning') {
+        setStartWarning({ variant, message: response.message });
       } else {
         setStartError(response?.type === 'error' ? response.message : 'Could not start.');
       }
@@ -313,7 +321,14 @@ function MediaRow({
       )}
       {row.status === 'error' && <p class="px-4 pb-3 text-[11px] text-red-300">{row.message}</p>}
       {row.status === 'resolved' && (
-        <VariantList item={row.item} starting={starting} error={startError} onDownload={download} />
+        <VariantList
+          item={row.item}
+          starting={starting}
+          error={startError}
+          warning={startWarning}
+          onDismissWarning={() => setStartWarning(null)}
+          onDownload={download}
+        />
       )}
     </li>
   );
@@ -323,12 +338,16 @@ function VariantList({
   item,
   starting,
   error,
+  warning,
+  onDismissWarning,
   onDownload,
 }: {
   item: ResolvedItem;
   starting: string | null;
   error: string | null;
-  onDownload: (variant: Variant) => void;
+  warning: { variant: Variant; message: string } | null;
+  onDismissWarning: () => void;
+  onDownload: (variant: Variant, confirmedWithoutHost?: boolean) => void;
 }) {
   if (item.protection.protected) {
     return (
@@ -345,12 +364,33 @@ function VariantList({
 
   return (
     <div class="pb-2">
-      {item.warnings.map((warning) => (
-        <p key={warning} class="mx-4 mb-2 text-[11px] text-amber-200/80">
-          {warning}
+      {item.warnings.map((warningText) => (
+        <p key={warningText} class="mx-4 mb-2 text-[11px] text-amber-200/80">
+          {warningText}
         </p>
       ))}
       {error && <p class="mx-4 mb-2 text-[11px] text-red-300">{error}</p>}
+      {warning && (
+        <div class="mx-4 mb-2 rounded border border-amber-400/20 bg-amber-400/10 px-3 py-2">
+          <p class="text-[11px] text-amber-200">{warning.message}</p>
+          <div class="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              class="rounded px-2 py-1 text-[11px] text-amber-200/80 hover:bg-white/5"
+              onClick={onDismissWarning}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="rounded bg-amber-300/15 px-2 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-300/25"
+              onClick={() => onDownload(warning.variant, true)}
+            >
+              Download anyway
+            </button>
+          </div>
+        </div>
+      )}
 
       {variants.length === 0 ? (
         <p class="px-4 pb-2 text-[11px] text-ink-dim">No downloadable tracks in this manifest.</p>
@@ -360,6 +400,7 @@ function VariantList({
             <VariantRow
               key={variant.id}
               variant={variant}
+              direct={item.kind === 'progressive'}
               busy={starting === variant.id}
               disabled={starting !== null || item.unsupported}
               onDownload={() => onDownload(variant)}
@@ -373,11 +414,13 @@ function VariantList({
 
 function VariantRow({
   variant,
+  direct,
   busy,
   disabled,
   onDownload,
 }: {
   variant: Variant;
+  direct: boolean;
   busy: boolean;
   disabled: boolean;
   onDownload: () => void;
@@ -386,12 +429,16 @@ function VariantRow({
     variant.bandwidth !== null ? `${Math.round(variant.bandwidth / 1000)} kbps` : null,
     variant.durationSec !== null ? formatDuration(variant.durationSec) : null,
     variant.estimatedBytes !== null ? `~${formatBytes(variant.estimatedBytes)}` : null,
-    Array.isArray(variant.segments) ? `${variant.segments.length} segments` : null,
+    direct
+      ? 'Direct file'
+      : Array.isArray(variant.segments)
+        ? `${variant.segments.length} segments`
+        : null,
   ].filter((value): value is string => value !== null);
 
   return (
     <li class="flex items-center gap-2 border-b border-white/5 px-3 py-2 last:border-b-0">
-      <span class="w-12 shrink-0 font-medium tabular-nums">{describeVariant(variant)}</span>
+      <span class="min-w-12 shrink-0 font-medium tabular-nums">{describeVariant(variant)}</span>
       <span class="shrink-0 rounded bg-white/5 px-1 py-0.5 text-[10px] uppercase text-ink-dim">
         {variant.contentType}
       </span>
@@ -491,8 +538,13 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
     [onChanged],
   );
 
-  const { completed, total, bytes } = job.progress;
-  const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
+  const { completed, total, bytes, totalBytes } = job.progress;
+  const percent =
+    totalBytes !== undefined && totalBytes > 0
+      ? Math.min(100, Math.round((bytes / totalBytes) * 100))
+      : total === 0
+        ? 0
+        : Math.round((completed / total) * 100);
   const done = job.state === 'completed';
   const failed = job.state === 'failed';
   const delivered = job.delivery?.kind === 'muxed' || job.delivery?.kind === 'saved';
@@ -507,7 +559,9 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
           {job.title}
         </p>
         <span class="shrink-0 text-[11px] tabular-nums text-ink-dim">
-          {completed}/{total}
+          {totalBytes !== undefined && totalBytes > 0
+            ? `${formatBytes(bytes)} / ${formatBytes(totalBytes)}`
+            : `${completed}/${total}`}
         </span>
       </div>
 
@@ -527,7 +581,7 @@ function JobRow({ job, onChanged }: { job: JobRecord; onChanged: () => Promise<v
 
       <div class="mt-1.5 flex items-center gap-2 text-[11px] text-ink-dim">
         <span>{job.stage ?? STATE_LABEL[job.state]}</span>
-        {bytes > 0 && <span>· {formatBytes(bytes)}</span>}
+        {bytes > 0 && totalBytes === undefined && <span>· {formatBytes(bytes)}</span>}
         <span class="ml-auto flex gap-1">
           {delivered && (
             <Action onClick={() => act({ type: 'open-folder', jobId: job.id })}>Show file</Action>

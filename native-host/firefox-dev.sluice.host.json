@@ -3,7 +3,5 @@
   "description": "sluice companion: remuxes downloaded media with ffmpeg.",
   "path": "C:\\Users\\ewhee\\OneDrive\\Desktop\\Development\\Sluice\\native-host\\sluice-host.exe",
   "type": "stdio",
-  "allowed_extensions": [
-    "sluice@sluice.invalid"
-  ]
+  "allowed_extensions": ["sluice@sluice.invalid"]
 }

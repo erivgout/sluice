@@ -16,7 +16,9 @@ const RESCAN_DEBOUNCE_MS = 500;
 export default defineContentScript({
   matches: ['<all_urls>'],
   runAt: 'document_idle',
-  allFrames: false,
+  // Embedded cross-origin players own their own DOM; the top page cannot see
+  // the <video> element inside them, but a content script in that frame can.
+  allFrames: true,
 
   main() {
     const reported = new Set<string>();

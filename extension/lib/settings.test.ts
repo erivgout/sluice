@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, applyTemplate, normalizeSettings } from './settings';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_KEY,
+  applyTemplate,
+  normalizeSettings,
+  saveSettings,
+} from './settings';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /**
  * Storage survives extension upgrades, so anything read back from it can be any
@@ -76,5 +86,39 @@ describe('applyTemplate', () => {
 
   it('passes literal text through', () => {
     expect(applyTemplate('archive - {title}', values)).toBe('archive - Episode 1');
+  });
+});
+
+describe('saveSettings', () => {
+  it('does not lose concurrent edits from independent controls', async () => {
+    let stored = { ...DEFAULT_SETTINGS };
+    vi.stubGlobal('browser', {
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ [SETTINGS_KEY]: { ...stored } })),
+          set: vi.fn(async (value: Record<string, typeof DEFAULT_SETTINGS>) => {
+            // Yield once so an implementation without serialization reliably
+            // lets every caller read the same stale snapshot.
+            await Promise.resolve();
+            const next = value[SETTINGS_KEY];
+            if (!next) throw new Error('settings value missing');
+            stored = { ...next };
+          }),
+        },
+      },
+    });
+
+    await Promise.all([
+      saveSettings({ concurrency: 8 }),
+      saveSettings({ filenameTemplate: '{title}-browser-smoke' }),
+      saveSettings({ warnWithoutHost: false }),
+    ]);
+
+    expect(stored).toEqual({
+      ...DEFAULT_SETTINGS,
+      concurrency: 8,
+      filenameTemplate: '{title}-browser-smoke',
+      warnWithoutHost: false,
+    });
   });
 });

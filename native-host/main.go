@@ -70,6 +70,14 @@ func (r *repeatable) Set(value string) error {
 }
 
 func run(args []string) error {
+	// Browsers pass identification arguments when they launch a native messaging
+	// host. Chromium puts the calling extension origin first (and adds
+	// --parent-window on Windows); Firefox passes the manifest path and add-on
+	// id. Neither is a user-facing CLI command.
+	if isNativeMessagingLaunch(args) {
+		return serve()
+	}
+
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -94,6 +102,20 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q (try `sluice-host help`)", command)
 	}
+}
+
+func isNativeMessagingLaunch(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if strings.HasPrefix(args[0], "chrome-extension://") {
+		return true
+	}
+	return len(args) >= 2 &&
+		filepath.IsAbs(args[0]) &&
+		strings.EqualFold(filepath.Ext(args[0]), ".json") &&
+		args[1] != "" &&
+		!strings.HasPrefix(args[1], "-")
 }
 
 func serve() error {

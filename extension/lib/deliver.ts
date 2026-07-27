@@ -104,7 +104,7 @@ async function concatAndSave(
   );
   if (!assembled.ok) return { kind: 'blocked', reason: assembled.message };
 
-  const filename = SafeFilename(job.title, strategy.extension);
+  const filename = SafeFilename(job.outputName ?? job.title, strategy.extension);
   try {
     onProgress?.('Saving', null);
     const downloadId = await startDownload(assembled.url, filename);
@@ -204,12 +204,19 @@ function durationOf(job: Job): number {
  * outside its allow-list anyway, so a guess would simply fail.
  */
 async function outputPathFor(job: Job, stagedPath: string): Promise<string> {
+  const filename = SafeFilename(job.outputName ?? job.title, 'mp4');
+  const configured = job.outputDirectory?.trim();
+  if (configured) {
+    const separator = configured.includes('\\') ? '\\' : '/';
+    return `${configured.replace(/[/\\]+$/, '')}${separator}${filename}`;
+  }
+
   const separator = stagedPath.includes('\\') ? '\\' : '/';
   const parts = stagedPath.split(separator);
   // Drop the filename and the staging directory to get the downloads root.
   parts.pop();
   if (parts.at(-1) === STAGING_DIR) parts.pop();
-  return [...parts, SafeFilename(job.title, 'mp4')].join(separator);
+  return [...parts, filename].join(separator);
 }
 
 // --- Browser plumbing -------------------------------------------------------

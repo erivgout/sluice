@@ -28,6 +28,12 @@ export type ResolvedItem = MediaItem & {
   warnings: string[];
   /** True when the source cannot be downloaded at all in v1. */
   unsupported: boolean;
+  /** Original response metadata used by the direct-file download path. */
+  directDownload?: {
+    url: string;
+    contentType: string | null;
+    expectedBytes: number | null;
+  };
 };
 
 export class ResolveError extends Error {
@@ -121,29 +127,36 @@ function resolveDash(item: DetectedMedia, text: string): ResolvedItem {
 }
 
 function progressiveItem(item: DetectedMedia): ResolvedItem {
-  return base(item, {
-    variants: [
-      {
-        id: 'v0',
-        url: item.url,
-        contentType: 'muxed',
-        codec: null,
-        width: null,
-        height: null,
-        bandwidth: null,
-        durationSec: null,
-        estimatedBytes: item.contentLength,
-        segments: [{ url: item.url, byteRange: null, durationSec: null, sequence: 0 }],
-        initSegment: null,
-      },
-    ],
-    // A direct file has no manifest and therefore no protection declaration to
-    // read. That is not the same as having checked one, but there is nothing
-    // here that could carry an EME key system.
-    protection: { protected: false },
-    warnings: [],
-    unsupported: false,
-  });
+  return {
+    ...base(item, {
+      variants: [
+        {
+          id: 'v0',
+          url: item.url,
+          contentType: 'muxed',
+          codec: null,
+          width: null,
+          height: null,
+          bandwidth: null,
+          durationSec: null,
+          estimatedBytes: item.contentLength,
+          segments: [{ url: item.url, byteRange: null, durationSec: null, sequence: 0 }],
+          initSegment: null,
+        },
+      ],
+      // A direct file has no manifest and therefore no protection declaration to
+      // read. That is not the same as having checked one, but there is nothing
+      // here that could carry an EME key system.
+      protection: { protected: false },
+      warnings: [],
+      unsupported: false,
+    }),
+    directDownload: {
+      url: item.url,
+      contentType: item.contentType,
+      expectedBytes: item.contentLength,
+    },
+  };
 }
 
 function base(

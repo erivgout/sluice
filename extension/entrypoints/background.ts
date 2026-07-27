@@ -19,7 +19,10 @@ import { MediaRegistry } from '@/lib/registry';
 import { ResolveError, resolveMedia, resolveVariant } from '@/lib/resolve';
 import type { ResolvedItem } from '@/lib/resolve';
 import { JobManager, jobFor } from '@/lib/jobs';
+import { shapeOf } from '@/lib/deliver';
+import { chooseStrategy } from '@/lib/finalize';
 import { probeHost } from '@/lib/native';
+import { loadSettings } from '@/lib/settings';
 import type { Request, Response } from '@/lib/messages';
 import type { RegistrySnapshot } from '@/lib/types';
 import { MemorySegmentStore, OpfsSegmentStore } from '@sluice/engine';
@@ -296,7 +299,29 @@ export default defineBackground(() => {
             };
             resolvedCache.set(message.id, withSegments);
 
-            const job = await jobs.start(jobFor(withSegments, resolved, Date.now()));
+            const settings = await loadSettings();
+            const pendingJob = jobFor(withSegments, resolved, Date.now(), settings);
+            if (
+              !pendingJob.directDownload &&
+              settings.warnWithoutHost &&
+              !message.confirmedWithoutHost
+            ) {
+              const host = await probeHost();
+              const hostUsable = host.available && host.ffmpeg.found;
+              const strategy = chooseStrategy(shapeOf(pendingJob), hostUsable);
+              if (strategy.kind === 'needs-host') {
+                return {
+                  type: 'download-warning',
+                  message: `${strategy.reason} The segments can still be downloaded now and delivered after the companion app is ready.`,
+                };
+              }
+            }
+
+            const job = pendingJob.directDownload
+              ? await jobs.startDirect(pendingJob)
+              : await jobs.start(pendingJob, {
+                  concurrency: settings.concurrency,
+                });
             return { type: 'job-started', job };
           } catch (error) {
             return {

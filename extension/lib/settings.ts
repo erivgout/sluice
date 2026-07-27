@@ -49,10 +49,25 @@ export async function loadSettings(): Promise<Settings> {
   }
 }
 
-export async function saveSettings(settings: Partial<Settings>): Promise<Settings> {
-  const merged = normalizeSettings({ ...(await loadSettings()), ...settings });
-  await browser.storage.local.set({ [SETTINGS_KEY]: merged });
-  return merged;
+/**
+ * UI controls save independently and can change faster than storage responds.
+ * Serialize their read-modify-write cycles so two quick edits cannot both read
+ * the same old value and make the later write erase the earlier one.
+ */
+let settingsWriteQueue: Promise<void> = Promise.resolve();
+
+export function saveSettings(settings: Partial<Settings>): Promise<Settings> {
+  const operation = settingsWriteQueue.then(async () => {
+    const merged = normalizeSettings({ ...(await loadSettings()), ...settings });
+    await browser.storage.local.set({ [SETTINGS_KEY]: merged });
+    return merged;
+  });
+  // A failed write must not poison every future attempt.
+  settingsWriteQueue = operation.then(
+    () => undefined,
+    () => undefined,
+  );
+  return operation;
 }
 
 /**

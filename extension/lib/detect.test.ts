@@ -70,7 +70,7 @@ describe('classifyResponse', () => {
     ).toMatchObject({ kind: 'hls' });
   });
 
-  it('requires a media content type and a real size for progressive', () => {
+  it('requires a strong media signal and a real size for progressive', () => {
     const big = PROGRESSIVE_MIN_BYTES + 1;
     expect(
       classifyResponse({ url: `${CDN}/clip.mp4`, contentType: 'video/mp4', contentLength: big }),
@@ -93,6 +93,20 @@ describe('classifyResponse', () => {
     // No Content-Length at all (chunked) — we cannot judge, so we pass.
     expect(
       classifyResponse({ url: `${CDN}/clip.mp4`, contentType: 'video/mp4', contentLength: null }),
+    ).toBeNull();
+  });
+
+  it('recognises a large media file when a CDN uses a generic content type', () => {
+    const big = PROGRESSIVE_MIN_BYTES + 1;
+    for (const contentType of ['application/octet-stream', 'binary/octet-stream', null]) {
+      expect(
+        classifyResponse({ url: `${CDN}/clip.mp4?token=abc`, contentType, contentLength: big }),
+      ).toMatchObject({ kind: 'progressive' });
+    }
+
+    // Size alone is not enough for an arbitrary binary endpoint.
+    expect(
+      classifyResponse({ url: `${CDN}/download?id=1`, contentType: null, contentLength: big }),
     ).toBeNull();
   });
 

@@ -47,6 +47,19 @@ export type Job = {
   state: JobState;
   /** Best-effort display name; also the basis for the output filename in M5. */
   title: string;
+  /** Pre-expanded filename base captured when the user starts the job. */
+  outputName?: string;
+  /** Optional companion-app output directory captured with the job. */
+  outputDirectory?: string;
+  /**
+   * A progressive HTTP file is streamed by the browser download manager rather
+   * than buffered as one enormous synthetic segment.
+   */
+  directDownload?: {
+    url: string;
+    extension: string;
+    expectedBytes: number | null;
+  };
   pageUrl: string;
   /** Replayed on every segment fetch — PLAN §5.2. */
   requestContext: RequestContext;
@@ -91,6 +104,9 @@ export function isTerminal(state: JobState): boolean {
 export function createJob(input: {
   id: string;
   title: string;
+  outputName?: string;
+  outputDirectory?: string;
+  directDownload?: Job['directDownload'];
   pageUrl: string;
   requestContext: RequestContext;
   createdAt: number;
@@ -111,6 +127,9 @@ export function createJob(input: {
     createdAt: input.createdAt,
     state: 'queued',
     title: input.title,
+    ...(input.outputName === undefined ? {} : { outputName: input.outputName }),
+    ...(input.outputDirectory === undefined ? {} : { outputDirectory: input.outputDirectory }),
+    ...(input.directDownload === undefined ? {} : { directDownload: input.directDownload }),
     pageUrl: input.pageUrl,
     requestContext: input.requestContext,
     tracks: input.tracks,

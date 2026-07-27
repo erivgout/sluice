@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CORPUS_DIR, startCorpusServer } from '../../scripts/corpus-server.mjs';
 import { MediaRegistry } from './registry';
-import { ingest } from './pipeline';
+import { contentLengthOf, contentRangeTotalOf, ingest } from './pipeline';
 import type { ObservedResponse } from './pipeline';
 
 const HAS_CORPUS = existsSync(CORPUS_DIR);
@@ -108,6 +108,32 @@ describe.skipIf(!HAS_CORPUS)('detection pipeline over real HTTP', () => {
     expect(items[0]?.kind).toBe('progressive');
     expect(items[0]?.contentType).toBe('video/mp4');
     expect(items[0]?.contentLength).toBeGreaterThan(512 * 1024);
+  });
+
+  it('uses Content-Range total size instead of a small partial response length', () => {
+    const responseHeaders = [
+      { name: 'Content-Type', value: 'video/mp4' },
+      { name: 'Content-Length', value: '65536' },
+      { name: 'Content-Range', value: 'bytes 0-65535/2087714816' },
+    ];
+    expect(contentRangeTotalOf(responseHeaders)).toBe(2_087_714_816);
+    expect(contentLengthOf(responseHeaders)).toBe(2_087_714_816);
+
+    const registry = new MediaRegistry();
+    ingest(
+      {
+        url: 'https://cdn.example.invalid/watch.mp4?token=abc',
+        requestHeaders: [{ name: 'Referer', value: 'https://example.invalid/watch' }],
+        responseHeaders,
+      },
+      registry,
+      { tabId: TAB, now: 0 },
+    );
+
+    expect(registry.list(TAB)[0]).toMatchObject({
+      kind: 'progressive',
+      contentLength: 2_087_714_816,
+    });
   });
 
   // M1 acceptance: "Segment requests don't create duplicates."

@@ -39,6 +39,26 @@ const HLS_CONTENT_TYPES = new Set([
 const DASH_CONTENT_TYPES = new Set(['application/dash+xml', 'video/vnd.mpeg.dash.mpd']);
 
 /**
+ * Strong standalone-file hints. These are only accepted when the response also
+ * advertises a meaningful total size, so tiny fMP4 pieces do not flood the
+ * popup merely because a CDN names them `.mp4`.
+ */
+const PROGRESSIVE_EXTENSIONS = new Set([
+  '.mp4',
+  '.m4v',
+  '.webm',
+  '.mov',
+  '.mkv',
+  '.avi',
+  '.mp3',
+  '.m4a',
+  '.aac',
+  '.flac',
+  '.ogg',
+  '.wav',
+]);
+
+/**
  * Extensions that are only ever streaming segments. `.mp4` / `.m4a` / `.aac` are
  * deliberately absent: they are ambiguous, and `isSiblingOfKnownManifest` is the
  * right tool for those.
@@ -142,23 +162,31 @@ export function classifyResponse(facts: ResponseFacts): Classification | null {
   }
 
   const contentType = normalizeContentType(facts.contentType);
-  if (contentType === null) return null;
 
-  if (HLS_CONTENT_TYPES.has(contentType)) {
+  if (contentType !== null && HLS_CONTENT_TYPES.has(contentType)) {
     return { kind: 'hls', reason: `Content-Type ${contentType}` };
   }
-  if (DASH_CONTENT_TYPES.has(contentType)) {
+  if (contentType !== null && DASH_CONTENT_TYPES.has(contentType)) {
     return { kind: 'dash', reason: `Content-Type ${contentType}` };
   }
 
-  if (/^(video|audio)\//.test(contentType)) {
-    const length = facts.contentLength;
-    if (length !== null && length > PROGRESSIVE_MIN_BYTES) {
-      return {
-        kind: 'progressive',
-        reason: `Content-Type ${contentType}, ${formatBytes(length)}`,
-      };
-    }
+  const mediaType = contentType !== null && /^(video|audio)\//.test(contentType);
+  const strongFileExtension = extension !== null && PROGRESSIVE_EXTENSIONS.has(extension);
+  const genericType =
+    contentType === null ||
+    contentType === 'application/octet-stream' ||
+    contentType === 'binary/octet-stream';
+  const length = facts.contentLength;
+  if (
+    length !== null &&
+    length > PROGRESSIVE_MIN_BYTES &&
+    (mediaType || (strongFileExtension && genericType))
+  ) {
+    const signal = mediaType ? `Content-Type ${contentType}` : `file extension ${extension}`;
+    return {
+      kind: 'progressive',
+      reason: `${signal}, ${formatBytes(length)}`,
+    };
   }
 
   return null;

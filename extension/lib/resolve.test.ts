@@ -152,6 +152,7 @@ describe.skipIf(!HAS_CORPUS)('resolveMedia against the corpus', () => {
     const item = await resolveMedia(
       {
         ...detected(server.url('progressive/clip.mp4'), 'progressive'),
+        contentType: 'video/mp4',
         contentLength: 711_505,
       },
       () => {
@@ -162,6 +163,11 @@ describe.skipIf(!HAS_CORPUS)('resolveMedia against the corpus', () => {
     expect(item.variants).toHaveLength(1);
     expect(item.variants[0]?.estimatedBytes).toBe(711_505);
     expect(Array.isArray(item.variants[0]?.segments) && item.variants[0].segments).toHaveLength(1);
+    expect(item.directDownload).toEqual({
+      url: server.url('progressive/clip.mp4'),
+      contentType: 'video/mp4',
+      expectedBytes: 711_505,
+    });
   });
 
   it('reports a fetch failure as an actionable error', async () => {

@@ -37,8 +37,27 @@ export function headerValue(headers: readonly HeaderPair[], name: string): strin
   return null;
 }
 
-/** Parses `Content-Length`, treating anything non-numeric as unknown. */
+/**
+ * Parses the full resource size from `Content-Range`.
+ *
+ * A player commonly asks for a tiny prefix first (`bytes=0-65535`). In that
+ * response Content-Length is only 64 KiB, while Content-Range carries the real
+ * multi-gigabyte file size after the slash.
+ */
+export function contentRangeTotalOf(headers: readonly HeaderPair[]): number | null {
+  const raw = headerValue(headers, 'content-range');
+  if (raw === null) return null;
+  const match = /^bytes\s+(?:\d+-\d+|\*)\/(\d+|\*)$/i.exec(raw.trim());
+  if (!match || match[1] === '*') return null;
+  const parsed = Number.parseInt(match[1]!, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Parses the total resource size, treating anything non-numeric as unknown. */
 export function contentLengthOf(headers: readonly HeaderPair[]): number | null {
+  const rangeTotal = contentRangeTotalOf(headers);
+  if (rangeTotal !== null) return rangeTotal;
+
   const raw = headerValue(headers, 'content-length');
   if (raw === null) return null;
   const parsed = Number.parseInt(raw, 10);

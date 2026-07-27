@@ -19,15 +19,19 @@ import type { RequestContext, Variant } from '@sluice/manifests';
 import { deliver } from './deliver';
 import type { DeliveryOutcome } from './deliver';
 import { stableId } from './detect';
+import { SafeFilename } from './filename';
 import type { ResolvedItem } from './resolve';
-import { loadSettings } from './settings';
+import { DEFAULT_SETTINGS, applyTemplate, loadSettings } from './settings';
+import type { Settings } from './settings';
 
 /** `chrome.storage.local` key holding every known job, by id. */
 export const JOBS_KEY = 'jobs';
 
 export type JobRecord = Job & {
   /** Cached so the queue can render without re-reading the store. */
-  progress: { completed: number; total: number; bytes: number };
+  progress: { completed: number; total: number; bytes: number; totalBytes?: number };
+  /** Browser download manager handle for a progressive HTTP file. */
+  directDownloadId?: number;
   /**
    * Set once every segment is downloaded and the file has been produced — or
    * could not be. A job is not finished when its segments are; it is finished
@@ -36,6 +40,11 @@ export type JobRecord = Job & {
   delivery?: DeliveryOutcome | undefined;
   /** Free-text stage while delivery runs, e.g. "Combining". */
   stage?: string | undefined;
+};
+
+type StoredJob = Job & {
+  directDownloadId?: number;
+  delivery?: DeliveryOutcome | undefined;
 };
 
 /**
@@ -71,7 +80,12 @@ function toTrack(variant: Variant): TrackPlan {
   };
 }
 
-export function jobFor(item: ResolvedItem, variant: Variant, now: number): Job {
+export function jobFor(
+  item: ResolvedItem,
+  variant: Variant,
+  now: number,
+  settings: Settings = DEFAULT_SETTINGS,
+): Job {
   if (item.protection.protected) {
     // Belt and braces. The UI never offers a download for protected content,
     // and this makes a mistake there fail loudly rather than start a download.
@@ -83,14 +97,53 @@ export function jobFor(item: ResolvedItem, variant: Variant, now: number): Job {
     throw new Error('That variant has no segments to download.');
   }
 
+  const title = item.title ?? 'download';
+  const directDownload = item.directDownload
+    ? {
+        url: item.directDownload.url,
+        extension: extensionFor(item.directDownload.url, item.directDownload.contentType),
+        expectedBytes: item.directDownload.expectedBytes,
+      }
+    : undefined;
   return createJob({
     id: stableId(item.id, variant.id, now),
-    title: item.title ?? 'download',
+    title,
+    outputName: applyTemplate(settings.filenameTemplate, {
+      title,
+      height: variant.height,
+      date: new Date(now),
+    }),
+    outputDirectory: settings.outputDirectory,
+    directDownload,
     pageUrl: item.pageUrl,
     requestContext: item.requestContext,
     createdAt: now,
     tracks,
   });
+}
+
+function extensionFor(url: string, contentType: string | null): string {
+  const mime = contentType?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  const byMime: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-matroska': 'mkv',
+    'audio/mpeg': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/aac': 'aac',
+    'audio/ogg': 'ogg',
+    'audio/webm': 'webm',
+  };
+  if (byMime[mime]) return byMime[mime];
+
+  try {
+    const match = new URL(url).pathname.match(/\.([a-z0-9]{2,5})$/i);
+    if (match?.[1]) return match[1].toLowerCase();
+  } catch {
+    // A malformed URL will fail when the browser download is started.
+  }
+  return 'mp4';
 }
 
 /**
@@ -146,6 +199,8 @@ export class JobManager {
   readonly #store: SegmentStore;
   readonly #jobs = new Map<string, JobRecord>();
   readonly #running = new Map<string, DownloadScheduler>();
+  readonly #directMonitors = new Map<string, ReturnType<typeof setInterval>>();
+  #downloadListenerAttached = false;
   #onChange: (() => void) | null = null;
 
   constructor(store: SegmentStore) {
@@ -170,22 +225,49 @@ export class JobManager {
    * actual progress is re-read from the store, which is the source of truth.
    */
   async restore(): Promise<void> {
-    let stored: Record<string, Job> = {};
+    let stored: Record<string, StoredJob> = {};
+    const activeDirectJobs: string[] = [];
     try {
       const raw = await browser.storage.local.get(JOBS_KEY);
-      stored = (raw[JOBS_KEY] as Record<string, Job> | undefined) ?? {};
+      stored = (raw[JOBS_KEY] as Record<string, StoredJob> | undefined) ?? {};
     } catch (error) {
       console.warn('[sluice] could not restore jobs', error);
       return;
     }
 
     for (const job of Object.values(stored)) {
-      const state = job.state === 'running' ? 'paused' : job.state;
+      const isManagedDownload =
+        job.directDownload !== undefined && job.directDownloadId !== undefined;
+      const state = job.state === 'running' && !isManagedDownload ? 'paused' : job.state;
       this.#jobs.set(job.id, {
         ...job,
         state,
-        progress: await readProgress(job, this.#store),
+        progress: job.directDownload
+          ? {
+              completed: state === 'completed' ? 1 : 0,
+              total: 1,
+              bytes:
+                state === 'completed' && job.directDownload.expectedBytes !== null
+                  ? job.directDownload.expectedBytes
+                  : 0,
+              ...(job.directDownload.expectedBytes === null
+                ? {}
+                : { totalBytes: job.directDownload.expectedBytes }),
+            }
+          : await readProgress(job, this.#store),
       });
+
+      if (isManagedDownload && (state === 'running' || state === 'queued')) {
+        activeDirectJobs.push(job.id);
+      }
+    }
+
+    // Populate the complete map before any refresh can persist it. Otherwise a
+    // fast completed download could overwrite storage with only the jobs that
+    // happened to precede it in the restore loop.
+    for (const id of activeDirectJobs) {
+      this.#monitorDirect(id);
+      await this.#refreshDirect(id);
     }
 
     // A job record that lost its segments (storage cleared) is not resumable.
@@ -201,7 +283,7 @@ export class JobManager {
   }
 
   async #persist(): Promise<void> {
-    const record: Record<string, Job> = {};
+    const record: Record<string, StoredJob> = {};
     for (const [id, job] of this.#jobs) {
       // `progress` is derived from the store, and `stage` is momentary. Neither
       // is persisted: they would be second copies of facts held elsewhere.
@@ -221,13 +303,18 @@ export class JobManager {
 
   #update(job: Job, progress?: Partial<JobRecord['progress']>): void {
     const existing = this.#jobs.get(job.id);
+    const nextProgress: JobRecord['progress'] = {
+      completed: progress?.completed ?? existing?.progress.completed ?? 0,
+      total: progress?.total ?? existing?.progress.total ?? totalSegments(job),
+      bytes: progress?.bytes ?? existing?.progress.bytes ?? 0,
+    };
+    const totalBytes = progress?.totalBytes ?? existing?.progress.totalBytes;
+    if (totalBytes !== undefined) nextProgress.totalBytes = totalBytes;
+
     this.#jobs.set(job.id, {
+      ...existing,
       ...job,
-      progress: {
-        completed: progress?.completed ?? existing?.progress.completed ?? 0,
-        total: progress?.total ?? existing?.progress.total ?? totalSegments(job),
-        bytes: progress?.bytes ?? existing?.progress.bytes ?? 0,
-      },
+      progress: nextProgress,
     });
     this.#changed();
   }
@@ -240,12 +327,183 @@ export class JobManager {
     return this.#jobs.get(job.id)!;
   }
 
+  /** Streams a progressive file through Chromium instead of buffering it in RAM. */
+  async startDirect(job: Job): Promise<JobRecord> {
+    if (!job.directDownload) return this.start(job);
+
+    const totalBytes = job.directDownload.expectedBytes ?? undefined;
+    this.#update(
+      { ...job, state: 'running', error: null },
+      {
+        completed: 0,
+        total: 1,
+        bytes: 0,
+        ...(totalBytes === undefined ? {} : { totalBytes }),
+      },
+    );
+
+    try {
+      const filename = SafeFilename(job.outputName ?? job.title, job.directDownload.extension);
+      const downloadId = await browser.downloads.download({
+        url: job.directDownload.url,
+        filename,
+        conflictAction: 'uniquify',
+        saveAs: false,
+      });
+      const current = this.#jobs.get(job.id)!;
+      this.#jobs.set(job.id, { ...current, directDownloadId: downloadId });
+      this.#monitorDirect(job.id);
+      await this.#persist();
+      await this.#refreshDirect(job.id);
+    } catch (error) {
+      this.#update({
+        ...job,
+        state: 'failed',
+        error: {
+          code: 'RETRIES_EXHAUSTED',
+          message: `The browser could not start this download: ${String(error)}`,
+        },
+      });
+      await this.#persist();
+    }
+
+    return this.#jobs.get(job.id)!;
+  }
+
   /** Restarts a paused or failed job; already-downloaded segments are kept. */
   async resume(id: string, options: { concurrency?: number } = {}): Promise<void> {
     const job = this.#jobs.get(id);
-    if (!job || this.#running.has(id)) return;
+    if (!job || this.#running.has(id) || this.#directMonitors.has(id)) return;
     if (job.state === 'completed' || job.state === 'cancelled') return;
+
+    if (job.directDownload) {
+      if (job.directDownloadId !== undefined) {
+        try {
+          await browser.downloads.resume(job.directDownloadId);
+          this.#update({ ...job, state: 'running', error: null });
+          this.#monitorDirect(id);
+          await this.#refreshDirect(id);
+          return;
+        } catch {
+          // Chromium may report a non-resumable interruption. Start a fresh
+          // browser download in that case rather than sending it to OPFS.
+        }
+      }
+      const {
+        progress: _progress,
+        delivery: _delivery,
+        stage: _stage,
+        directDownloadId: _directDownloadId,
+        ...restartJob
+      } = job;
+      await this.startDirect({
+        ...restartJob,
+        state: 'queued',
+        error: null,
+      });
+      return;
+    }
+
     void this.#run({ ...job, state: 'queued', error: null }, options);
+  }
+
+  #monitorDirect(jobId: string): void {
+    if (this.#directMonitors.has(jobId)) return;
+
+    if (!this.#downloadListenerAttached) {
+      browser.downloads.onChanged.addListener((delta) => {
+        const job = this.list().find((candidate) => candidate.directDownloadId === delta.id);
+        if (job) void this.#refreshDirect(job.id);
+      });
+      this.#downloadListenerAttached = true;
+    }
+
+    const timer = setInterval(() => {
+      void this.#refreshDirect(jobId);
+    }, 700);
+    this.#directMonitors.set(jobId, timer);
+  }
+
+  #stopDirectMonitor(jobId: string): void {
+    const timer = this.#directMonitors.get(jobId);
+    if (timer !== undefined) clearInterval(timer);
+    this.#directMonitors.delete(jobId);
+  }
+
+  async #refreshDirect(jobId: string): Promise<void> {
+    const current = this.#jobs.get(jobId);
+    if (!current || current.directDownloadId === undefined || !current.directDownload) return;
+    if (isTerminal(current.state)) return;
+
+    let item: Browser.downloads.DownloadItem | undefined;
+    try {
+      [item] = await browser.downloads.search({ id: current.directDownloadId });
+    } catch (error) {
+      console.warn('[sluice] could not read browser download progress', error);
+      return;
+    }
+
+    if (!item) {
+      this.#stopDirectMonitor(jobId);
+      this.#jobs.set(jobId, {
+        ...current,
+        state: 'failed',
+        error: {
+          code: 'RETRIES_EXHAUSTED',
+          message: 'The browser download disappeared before it completed.',
+        },
+      });
+      await this.#persist();
+      this.#changed();
+      return;
+    }
+
+    const bytes = Math.max(0, item.bytesReceived);
+    const reportedTotal = item.totalBytes > 0 ? item.totalBytes : null;
+    const totalBytes = reportedTotal ?? current.directDownload.expectedBytes ?? undefined;
+    const completed = item.state === 'complete' ? 1 : 0;
+    const filename = SafeFilename(
+      current.outputName ?? current.title,
+      current.directDownload.extension,
+    );
+    const latest = this.#jobs.get(jobId);
+    // `onChanged` and the polling timer can overlap. Never let an older
+    // in-progress snapshot regress a job that another refresh just completed.
+    if (!latest || isTerminal(latest.state)) return;
+    const next: JobRecord = {
+      ...latest,
+      state:
+        item.state === 'complete'
+          ? 'completed'
+          : item.state === 'interrupted'
+            ? 'failed'
+            : 'running',
+      progress: {
+        completed,
+        total: 1,
+        bytes,
+        ...(totalBytes === undefined ? {} : { totalBytes }),
+      },
+      stage: item.state === 'in_progress' ? 'Downloading' : undefined,
+      delivery:
+        item.state === 'complete'
+          ? { kind: 'saved', downloadId: latest.directDownloadId!, filename }
+          : undefined,
+      error:
+        item.state === 'interrupted'
+          ? {
+              code: 'RETRIES_EXHAUSTED',
+              message: `The browser download was interrupted: ${item.error ?? 'unknown error'}`,
+            }
+          : null,
+    };
+    this.#jobs.set(jobId, next);
+    this.#changed();
+
+    if (item.state === 'complete' || item.state === 'interrupted') {
+      this.#stopDirectMonitor(jobId);
+      await this.#persist();
+    }
   }
 
   async #run(job: Job, options: { concurrency?: number }): Promise<void> {
@@ -358,6 +616,24 @@ export class JobManager {
     this.#running.delete(id);
 
     const job = this.#jobs.get(id);
+    if (job?.directDownloadId !== undefined) {
+      this.#stopDirectMonitor(id);
+      try {
+        await browser.downloads.cancel(job.directDownloadId);
+      } catch {
+        // Already complete or interrupted.
+      }
+      try {
+        await browser.downloads.removeFile(job.directDownloadId);
+      } catch {
+        // A cancelled partial file may already have been removed.
+      }
+      try {
+        await browser.downloads.erase({ id: job.directDownloadId });
+      } catch {
+        // Cosmetic only.
+      }
+    }
     if (job) this.#update({ ...job, state: 'cancelled' }, { completed: 0, bytes: 0 });
     await this.#store.remove(id);
     await this.#persist();
@@ -368,6 +644,7 @@ export class JobManager {
     const job = this.#jobs.get(id);
     if (job && !isTerminal(job.state)) this.#running.get(id)?.cancel();
     this.#running.delete(id);
+    this.#stopDirectMonitor(id);
     this.#jobs.delete(id);
     await this.#store.remove(id);
     await this.#persist();
@@ -379,6 +656,7 @@ export class JobManager {
     const resumed: string[] = [];
     for (const job of this.list()) {
       if (job.state !== 'paused') continue;
+      if (job.directDownload) continue;
       if (job.progress.completed >= job.progress.total && job.progress.total > 0) continue;
       resumed.push(job.id);
       await this.resume(job.id, options);

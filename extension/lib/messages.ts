@@ -24,7 +24,13 @@ export type Request =
   /** Popup asking for a detected item's manifest to be fetched and parsed. */
   | { type: 'resolve-media'; tabId: number; id: string }
   /** Popup asking to download a chosen variant. */
-  | { type: 'start-download'; tabId: number; id: string; variantId: string }
+  | {
+      type: 'start-download';
+      tabId: number;
+      id: string;
+      variantId: string;
+      confirmedWithoutHost?: boolean;
+    }
   /** Popup asking for the download queue. */
   | { type: 'list-jobs' }
   | { type: 'cancel-job'; jobId: string }
@@ -44,6 +50,7 @@ export type Response =
   | { type: 'media-resolved'; item: ResolvedItem }
   | { type: 'job-list'; jobs: JobRecord[] }
   | { type: 'job-started'; job: JobRecord }
+  | { type: 'download-warning'; message: string }
   | { type: 'host-status'; status: HostStatus }
   | { type: 'ack' }
   | { type: 'error'; message: string };

@@ -11,12 +11,12 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CORPUS_DIR, startCorpusServer } from '../../scripts/corpus-server.mjs';
 import { DownloadScheduler, INIT_SEQUENCE, MemorySegmentStore, createJob } from '@sluice/engine';
 import type { Job, TrackPlan } from '@sluice/engine';
 import type { Variant } from '@sluice/manifests';
-import { fetchSegment, planTracks, readProgress } from './jobs';
+import { fetchSegment, jobFor, planTracks, readProgress } from './jobs';
 import { resolveMedia, resolveVariant } from './resolve';
 import type { ManifestFetcher, ResolvedItem } from './resolve';
 import type { DetectedMedia } from './types';
@@ -328,5 +328,114 @@ describe('planTracks', () => {
     const audio = planVariant('0', 'audio', 128_000);
     const tracks = planTracks(item([video, audio]), video);
     expect(new Set(tracks.map((track) => track.trackId)).size).toBe(tracks.length);
+  });
+
+  it('captures the expanded output name and directory when a job starts', () => {
+    const video = { ...planVariant('v', 'video', 1_000_000), height: 1080 };
+    const resolved = item([video]);
+    const now = new Date('2026-03-04T12:00:00Z').getTime();
+
+    const job = jobFor(resolved, video, now, {
+      concurrency: 8,
+      filenameTemplate: '{date} {title} {height}',
+      outputDirectory: 'C:\\Users\\test\\Downloads\\Sluice',
+      warnWithoutHost: false,
+    });
+
+    expect(job.outputName).toBe('2026-03-04 t 1080p');
+    expect(job.outputDirectory).toBe('C:\\Users\\test\\Downloads\\Sluice');
+    expect(job.title).toBe('t');
+  });
+
+  it('marks a progressive response for browser-managed streaming', () => {
+    const video = planVariant('v', 'muxed', 1_000_000);
+    const resolved: ResolvedItem = {
+      ...item([video]),
+      kind: 'progressive',
+      directDownload: {
+        url: 'https://cdn.example.invalid/video-without-an-extension',
+        contentType: 'video/mp4; charset=binary',
+        expectedBytes: 2_087_714_816,
+      },
+    };
+
+    const job = jobFor(resolved, video, 123);
+
+    expect(job.directDownload).toEqual({
+      url: 'https://cdn.example.invalid/video-without-an-extension',
+      extension: 'mp4',
+      expectedBytes: 2_087_714_816,
+    });
+  });
+});
+
+describe('browser-managed progressive downloads', () => {
+  it('streams through the downloads API and records byte-accurate completion', async () => {
+    const set = vi.fn(async () => undefined);
+    const download = vi.fn(async () => 7);
+    const search = vi.fn(async () => [
+      {
+        id: 7,
+        state: 'complete',
+        bytesReceived: 711_505,
+        totalBytes: 711_505,
+        filename: 'C:\\Downloads\\Corpus item.mp4',
+      },
+    ]);
+    vi.stubGlobal('browser', {
+      storage: { local: { get: vi.fn(), set } },
+      downloads: {
+        download,
+        search,
+        onChanged: { addListener: vi.fn() },
+      },
+    });
+
+    const job = createJob({
+      id: 'direct-job',
+      title: 'Corpus item',
+      outputName: 'Corpus item',
+      pageUrl: 'https://example.invalid/watch',
+      requestContext: CONTEXT,
+      createdAt: 0,
+      directDownload: {
+        url: 'https://cdn.example.invalid/video',
+        extension: 'mp4',
+        expectedBytes: 711_505,
+      },
+      tracks: [
+        {
+          trackId: 'muxed-v0',
+          contentType: 'muxed',
+          initSegment: null,
+          segments: [
+            {
+              url: 'https://cdn.example.invalid/video',
+              byteRange: null,
+              durationSec: null,
+              sequence: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    const manager = new (await import('./jobs')).JobManager(new MemorySegmentStore());
+    const result = await manager.startDirect(job);
+
+    expect(download).toHaveBeenCalledWith({
+      url: 'https://cdn.example.invalid/video',
+      filename: 'Corpus item.mp4',
+      conflictAction: 'uniquify',
+      saveAs: false,
+    });
+    expect(search).toHaveBeenCalledWith({ id: 7 });
+    expect(result).toMatchObject({
+      state: 'completed',
+      directDownloadId: 7,
+      progress: { completed: 1, total: 1, bytes: 711_505, totalBytes: 711_505 },
+      delivery: { kind: 'saved', downloadId: 7, filename: 'Corpus item.mp4' },
+    });
+    expect(set).toHaveBeenCalled();
   });
 });

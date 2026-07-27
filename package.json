@@ -15,6 +15,7 @@
     "build:firefox": "pnpm --filter sluice-extension build:firefox",
     "dev": "pnpm --filter sluice-extension dev",
     "test": "vitest run",
+    "test:browser": "node scripts/brave-smoke.mjs",
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck",
     "lint": "oxlint . && prettier --check .",

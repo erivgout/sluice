@@ -71,6 +71,35 @@ func TestRunUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestRecognizesChromiumNativeMessagingLaunch(t *testing.T) {
+	if !isNativeMessagingLaunch([]string{
+		"chrome-extension://clgmcnjidcemagmfggcmghiehhchappo/",
+		"--parent-window=0",
+	}) {
+		t.Fatal("expected Chromium's origin and parent-window arguments to select serve mode")
+	}
+}
+
+func TestRecognizesFirefoxNativeMessagingLaunch(t *testing.T) {
+	manifest := filepath.Join(t.TempDir(), "dev.sluice.host.json")
+	if !isNativeMessagingLaunch([]string{manifest, "sluice@sluice.invalid"}) {
+		t.Fatal("expected Firefox's manifest path and add-on id to select serve mode")
+	}
+}
+
+func TestDoesNotMistakeCliArgumentsForBrowserLaunch(t *testing.T) {
+	for _, args := range [][]string{
+		{"install", "--chrome-id", "clgmcnjidcemagmfggcmghiehhchappo"},
+		{"probe"},
+		{"relative.json", "sluice@sluice.invalid"},
+		{filepath.Join(t.TempDir(), "manifest.txt"), "sluice@sluice.invalid"},
+	} {
+		if isNativeMessagingLaunch(args) {
+			t.Fatalf("mistook CLI arguments for a browser launch: %v", args)
+		}
+	}
+}
+
 // --- Framing ---------------------------------------------------------------
 
 func TestFramingRoundTrip(t *testing.T) {
