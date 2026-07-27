@@ -78,8 +78,45 @@ export function startCorpusServer({ root = CORPUS_DIR, port = 0 } = {}) {
   });
 }
 
+/**
+ * A page that requests every media kind the detector is supposed to notice, as
+ * ordinary subresources of a real document — which is the path a player takes
+ * and therefore the path worth testing.
+ */
+const TEST_PAGE = `<!doctype html>
+<meta charset="utf-8">
+<title>sluice detection test</title>
+<style>body{font:14px system-ui;background:#111;color:#eee;padding:2rem;max-width:44rem}
+code{background:#222;padding:.1rem .3rem;border-radius:3px}li{margin:.4rem 0}</style>
+<h1>sluice detection test</h1>
+<p>This page requests one of each. The toolbar badge should reach <b>3</b>.</p>
+<ul id="log"></ul>
+<video controls width="480" src="/progressive/clip.mp4"></video>
+<script>
+const log = document.getElementById('log');
+const note = (text) => { const li = document.createElement('li'); li.textContent = text; log.append(li); };
+
+// HLS and DASH manifests, fetched the way a player fetches them.
+for (const [label, url] of [
+  ['HLS master playlist', '/hls-multi/master.m3u8'],
+  ['DASH manifest', '/dash/manifest.mpd'],
+]) {
+  fetch(url)
+    .then((r) => note(label + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') ?? '')))
+    .catch((e) => note(label + ': FAILED ' + e));
+}
+note('Progressive MP4: requested by the <video> element below');
+</script>`;
+
 async function serve(root, req, res) {
-  const relative = safeJoin(root, new URL(req.url ?? '/', 'http://x').pathname);
+  const pathname = new URL(req.url ?? '/', 'http://x').pathname;
+  if (pathname === '/' || pathname === '/index.html') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(TEST_PAGE);
+    return;
+  }
+
+  const relative = safeJoin(root, pathname);
   if (relative === null) {
     res.writeHead(403).end('forbidden');
     return;
